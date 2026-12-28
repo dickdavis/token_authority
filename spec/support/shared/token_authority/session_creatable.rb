@@ -118,6 +118,12 @@ RSpec.shared_examples "a model that creates TokenAuthority sessions with RFC 870
 end
 
 RSpec.shared_examples "a model that creates TokenAuthority sessions with scopes" do
+  let(:granted_scopes) { %w[read write delete admin] }
+
+  before do
+    token_authority_authorization_grant.update_columns(scopes: granted_scopes)
+  end
+
   context "when scopes are provided" do
     context "with a single scope" do
       let(:scopes) { ["read"] }
@@ -133,10 +139,10 @@ RSpec.shared_examples "a model that creates TokenAuthority sessions with scopes"
         expect(token[:scope]).to eq("read")
       end
 
-      it "sets the scope claim in the refresh token" do
+      it "keeps the full grant scopes in the refresh token" do
         results = method_call_with_scopes
         token = TokenAuthority::JsonWebToken.decode(results.refresh_token)
-        expect(token[:scope]).to eq("read")
+        expect(token[:scope]).to eq(granted_scopes.join(" "))
       end
     end
 
@@ -154,10 +160,10 @@ RSpec.shared_examples "a model that creates TokenAuthority sessions with scopes"
         expect(token[:scope]).to eq("read write delete")
       end
 
-      it "sets the scope claim in the refresh token as a space-separated string" do
+      it "keeps the full grant scopes in the refresh token" do
         results = method_call_with_scopes
         token = TokenAuthority::JsonWebToken.decode(results.refresh_token)
-        expect(token[:scope]).to eq("read write delete")
+        expect(token[:scope]).to eq(granted_scopes.join(" "))
       end
     end
   end

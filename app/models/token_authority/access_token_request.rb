@@ -18,11 +18,9 @@ module TokenAuthority
     validate :resources_must_be_valid
     validate :scope_must_be_valid
 
-    # Returns the effective resources (requested or falls back to grant's resources)
+    # Returns the resources to issue the access token for, including any legacy default.
     def effective_resources
-      return resources if resources.any?
-
-      token_authority_authorization_grant&.resources || []
+      resolve_resources(token_authority_authorization_grant&.resources)
     end
 
     # Returns the effective scopes (requested or falls back to grant's scopes)
@@ -138,7 +136,11 @@ module TokenAuthority
 
     def resources_must_be_valid
       return unless token_authority_authorization_grant_present?
-      return if resources.empty?
+
+      if resources.empty?
+        errors.add(:resources, :not_allowed) if effective_resources.empty?
+        return
+      end
 
       # If resources are provided but feature is disabled, reject them
       unless TokenAuthority.config.resources_enabled?

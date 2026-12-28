@@ -48,6 +48,12 @@ module TokenAuthority
 
     private
 
+    def resolve_resources(granted)
+      return resources if resources.any?
+
+      granted.presence || Array(TokenAuthority.config.legacy_resource_audience_url)
+    end
+
     # Validates that a single resource URI meets RFC 8707 requirements.
     #
     # @param uri [String] the resource URI to validate
@@ -109,10 +115,8 @@ module TokenAuthority
     # @return [Boolean] true if resources are a subset of granted resources
     # @api private
     def resources_subset_of?(granted)
-      return true if granted.blank? || resources.blank?
-
       normalized_resources = resources.map { |uri| TokenAuthority.config.normalize_resource_uri(uri) }
-      normalized_granted = granted.map { |uri| TokenAuthority.config.normalize_resource_uri(uri) }
+      normalized_granted = Array(granted).map { |uri| TokenAuthority.config.normalize_resource_uri(uri) }
 
       (normalized_resources - normalized_granted).empty?
     end

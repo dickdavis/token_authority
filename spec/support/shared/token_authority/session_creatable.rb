@@ -39,10 +39,10 @@ RSpec.shared_examples "a model that creates TokenAuthority sessions" do
       expect(results.refresh_token).to match(/\A[a-zA-Z0-9\-_]+\.[a-zA-Z0-9\-_]+\.[a-zA-Z0-9\-_]+\z/)
     end
 
-    it "returns a refresh token with valid aud, exp, iat, iss, jti, and user_id claims" do
+    it "returns a refresh token with valid aud, exp, iat, iss, and jti claims" do
       token = TokenAuthority::JsonWebToken.decode(method_call.refresh_token)
       aggregate_failures do
-        expect(token[:aud]).to eq(TokenAuthority.config.audience_url)
+        expect(token[:aud]).to eq(TokenAuthority.config.issuer_url)
         expect(token[:exp]).to be_a(Integer)
         expect(token[:iat]).to be_a(Integer)
         expect(token[:iss]).to eq(TokenAuthority.config.issuer_url)
@@ -92,10 +92,10 @@ RSpec.shared_examples "a model that creates TokenAuthority sessions with RFC 870
         expect(token[:aud]).to eq("https://api.example.com")
       end
 
-      it "sets the refresh token aud claim to the single resource" do
+      it "sets the refresh token aud claim to the issuer" do
         results = method_call_with_resources
         token = TokenAuthority::JsonWebToken.decode(results.refresh_token)
-        expect(token[:aud]).to eq("https://api.example.com")
+        expect(token[:aud]).to eq(TokenAuthority.config.issuer_url)
       end
     end
 
@@ -108,10 +108,10 @@ RSpec.shared_examples "a model that creates TokenAuthority sessions with RFC 870
         expect(token[:aud]).to match_array(resources)
       end
 
-      it "sets the refresh token aud claim to the array of resources" do
+      it "sets the refresh token aud claim to the issuer" do
         results = method_call_with_resources
         token = TokenAuthority::JsonWebToken.decode(results.refresh_token)
-        expect(token[:aud]).to match_array(resources)
+        expect(token[:aud]).to eq(TokenAuthority.config.issuer_url)
       end
     end
   end

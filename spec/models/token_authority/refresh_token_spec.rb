@@ -60,35 +60,11 @@ RSpec.describe TokenAuthority::RefreshToken, type: :model do
       refresh_token = described_class.default(exp:)
       aggregate_failures do
         expect(refresh_token).to be_a(described_class)
-        expect(refresh_token.aud).to eq(TokenAuthority.config.audience_url)
+        expect(refresh_token.aud).to eq(TokenAuthority.config.issuer_url)
         expect(refresh_token.exp).to eq(exp)
         expect(refresh_token.iat).to be_a(Integer)
         expect(refresh_token.iss).to eq(TokenAuthority.config.issuer_url)
         expect(refresh_token.jti).to match(TokenAuthority::Session::VALID_UUID_REGEX)
-      end
-    end
-
-    context "with resources parameter (RFC 8707)" do
-      context "when resources is empty" do
-        it "uses the configured audience URL" do
-          refresh_token = described_class.default(exp:, resources: [])
-          expect(refresh_token.aud).to eq(TokenAuthority.config.audience_url)
-        end
-      end
-
-      context "when resources has a single value" do
-        it "sets aud to that single value as a string" do
-          refresh_token = described_class.default(exp:, resources: ["https://api.example.com"])
-          expect(refresh_token.aud).to eq("https://api.example.com")
-        end
-      end
-
-      context "when resources has multiple values" do
-        it "sets aud to the array of resources" do
-          resources = ["https://api1.example.com", "https://api2.example.com"]
-          refresh_token = described_class.default(exp:, resources:)
-          expect(refresh_token.aud).to eq(resources)
-        end
       end
     end
 

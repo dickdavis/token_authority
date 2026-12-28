@@ -39,8 +39,6 @@ module TokenAuthority
 
       validates :jti, presence: true
 
-      validates :aud, presence: true, format: {with: /\A#{TokenAuthority.config.audience_url}*/}
-
       validates :exp, presence: true
       validate do
         next if exp.blank?
@@ -55,6 +53,19 @@ module TokenAuthority
     end
 
     private
+
+    def audience_matches?(expected)
+      return false unless expected.is_a?(String) && !expected.empty?
+
+      case aud
+      when String
+        aud == expected
+      when Array
+        aud.all? { |value| value.is_a?(String) && !value.empty? } && aud.include?(expected)
+      else
+        false
+      end
+    end
 
     def token_authority_session
       return @token_authority_session if defined?(@token_authority_session)

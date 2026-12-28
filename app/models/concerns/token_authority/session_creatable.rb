@@ -81,7 +81,7 @@ module TokenAuthority
         access_token = TokenAuthority::AccessToken.default(user_id:, client_id: client.public_id, exp: access_token_expiration, resources:, scopes:)
 
         refresh_token_expiration = client.refresh_token_duration.seconds.from_now.to_i
-        refresh_token = TokenAuthority::RefreshToken.default(exp: refresh_token_expiration, resources:, scopes:)
+        refresh_token = TokenAuthority::RefreshToken.default(exp: refresh_token_expiration, scopes:)
 
         token_authority_session = grant.token_authority_sessions.new(
           access_token_jti: access_token.jti, refresh_token_jti: refresh_token.jti

@@ -301,12 +301,13 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
         end
 
         context "when no resource parameter is provided at token exchange" do
-          it "uses the granted resources in the access token aud claim" do
+          it "targets the granted APIs with the access token and the issuer with the refresh token" do
             call_endpoint
             expect(response).to have_http_status(:ok)
-            access_token = response.parsed_body["access_token"]
-            decoded = TokenAuthority::JsonWebToken.decode(access_token)
-            expect(decoded[:aud]).to match_array(granted_resources)
+            access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
+            refresh = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("refresh_token"))
+            expect(access[:aud]).to match_array(granted_resources)
+            expect(refresh[:aud]).to eq(TokenAuthority.config.issuer_url)
           end
         end
 
@@ -560,6 +561,103 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
       it_behaves_like "requires a valid refresh_token param"
       it_behaves_like "does not refresh a revoked session"
       it_behaves_like "does not refresh an already refreshed session"
+
+      context "with refresh-token audiences" do
+        let(:issuer) { TokenAuthority.config.issuer_url }
+        let(:refresh_token) do
+          claims = attributes_for(:token_authority_refresh_token, token_authority_session:, aud: audience)
+          TokenAuthority::JsonWebToken.encode(claims.compact)
+        end
+
+        shared_examples "accepts the refresh-token audience" do
+          it "rotates to a refresh token with the issuer as its audience" do
+            call_endpoint
+            expect(response).to have_http_status(:ok)
+            rotated = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("refresh_token"))
+            expect(rotated[:aud]).to eq(issuer)
+          end
+        end
+
+        shared_examples "rejects the refresh-token audience" do
+          it "rejects the refresh request with invalid_grant" do
+            call_endpoint
+            expect(response).to have_http_status(:bad_request)
+            expect(response.parsed_body).to eq("error" => "invalid_grant")
+          end
+        end
+
+        context "with the issuer as a string" do
+          let(:audience) { issuer }
+
+          it_behaves_like "accepts the refresh-token audience"
+        end
+
+        context "with the issuer in an array" do
+          let(:audience) { ["https://other.example.com", issuer] }
+
+          it_behaves_like "accepts the refresh-token audience"
+        end
+
+        context "with a legacy API audience" do
+          let(:audience) { TokenAuthority.config.audience_url }
+
+          it_behaves_like "rejects the refresh-token audience"
+        end
+
+        context "with an audience that extends the issuer URL" do
+          let(:audience) { "#{issuer}/other" }
+
+          it_behaves_like "rejects the refresh-token audience"
+        end
+
+        context "with a case variant of the issuer" do
+          let(:audience) { issuer.upcase }
+
+          it_behaves_like "rejects the refresh-token audience"
+        end
+
+        context "with an array without the issuer" do
+          let(:audience) { ["https://other.example.com"] }
+
+          it_behaves_like "rejects the refresh-token audience"
+        end
+
+        context "without an audience" do
+          let(:audience) { nil }
+
+          it_behaves_like "rejects the refresh-token audience"
+        end
+
+        context "with an empty audience string" do
+          let(:audience) { "" }
+
+          it_behaves_like "rejects the refresh-token audience"
+        end
+
+        context "with an empty audience array" do
+          let(:audience) { [] }
+
+          it_behaves_like "rejects the refresh-token audience"
+        end
+
+        context "with a non-string audience" do
+          let(:audience) { 42 }
+
+          it_behaves_like "rejects the refresh-token audience"
+        end
+
+        context "with a non-string array member" do
+          let(:audience) { [issuer, 42] }
+
+          it_behaves_like "rejects the refresh-token audience"
+        end
+
+        context "with an empty array member" do
+          let(:audience) { [issuer, ""] }
+
+          it_behaves_like "rejects the refresh-token audience"
+        end
+      end
 
       context "when the access token was used after expiration (normal OAuth flow)" do
         before do

@@ -430,6 +430,26 @@ module TokenAuthority
       uri.to_s.chomp("/")
     end
 
+    # Keeps resource indicator matching separate from exact JWT audience matching.
+    #
+    # @return [Hash{String => String}] normalized resource URIs mapped to their configured spelling
+    # @raise [ConfigurationError] if different spellings normalize to the same URI
+    def canonical_resource_uris
+      return {} unless resources.is_a?(Hash)
+
+      resources.each_value.with_object({}) do |config, uris|
+        uri = config[:resource] if config.is_a?(Hash)
+        next unless uri.is_a?(String) && uri.present?
+
+        normalized = normalize_resource_uri(uri)
+        if uris.key?(normalized) && uris[normalized] != uri
+          raise ConfigurationError, "conflicting resource URI spellings for #{normalized}"
+        end
+
+        uris[normalized] = uri
+      end
+    end
+
     # Validates the configuration for internal consistency.
     # Ensures that required features are properly configured before use.
     #
@@ -457,6 +477,8 @@ module TokenAuthority
       if require_resource && !resources_enabled?
         raise ConfigurationError, "require_resource is true but no resources are configured"
       end
+
+      canonical_resource_uris
 
       if issuer_url.blank?
         raise ConfigurationError,
@@ -535,6 +557,35 @@ module TokenAuthority
       registry = resource_registry
       return audience if registry.empty?
       audience if registry.one? && registry.key?(normalize_resource_uri(audience))
+    end
+
+    # Selects the audience the receiving API must match exactly.
+    # With no key, uses the sole registered URI if any explicit default agrees,
+    # or the legacy audience when no resources are configured. Never chooses the
+    # first entry of a multi-resource configuration.
+    #
+    # @param resource_key [String, Symbol, nil] server-selected key from `resources`
+    # @return [String, nil] the exact audience, or nil if the key or default cannot be resolved
+    # @raise [ConfigurationError] if different spellings normalize to the same URI
+    #
+    # @example
+    #   config.resources = {api: {resource: "https://api.example.com/"}}
+    #   config.access_token_audience_for("api") # => "https://api.example.com/"
+    #   config.access_token_audience_for(:unknown) # => nil
+    def access_token_audience_for(resource_key = nil)
+      if resource_key.nil?
+        audience = legacy_resource_audience_url
+        return canonical_resource_uris.fetch(normalize_resource_uri(audience), audience)
+      end
+
+      return unless resources.is_a?(Hash)
+      return unless resource_key.is_a?(String) || resource_key.is_a?(Symbol)
+
+      resource = resources[resource_key.to_sym]
+      uri = resource[:resource] if resource.is_a?(Hash)
+      return unless uri.is_a?(String) && uri.present?
+
+      canonical_resource_uris[normalize_resource_uri(uri)]
     end
 
     # Returns the effective issuer URL for JWT tokens.

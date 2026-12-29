@@ -48,13 +48,21 @@ module TokenAuthority
     #   @return [String, nil]
     attr_accessor :scope
 
-    validates :aud, presence: true, format: {with: /\A#{TokenAuthority.config.audience_url}*/}
+    validate do
+      errors.add(:aud, aud.blank? ? :blank : :invalid) unless audience_matches?(@expected_audience)
+    end
     validates :sub, presence: true, comparison: {equal_to: :sub_from_token_authority_session}
+
+    # The expected audience is server configuration, not a JWT claim.
+    def initialize(attributes = nil, expected_audience: TokenAuthority.config.access_token_audience_for, **claims)
+      @expected_audience = expected_audience
+      super(attributes || claims)
+    end
 
     # Creates a new access token with default claims per RFC 9068.
     #
-    # The audience (aud) claim is set from resource indicators if provided,
-    # otherwise falls back to the configured default audience URL.
+    # Resource indicators use their configured URI spelling in the audience claim.
+    # Without resource indicators, only an unambiguous legacy audience applies.
     #
     # @param exp [Time, Integer] token expiration time
     # @param user_id [Integer] the user ID (converted to string for sub claim)
@@ -63,6 +71,7 @@ module TokenAuthority
     # @param scopes [Array<String>] OAuth scopes to include
     #
     # @return [TokenAuthority::AccessToken] the new token instance
+    # @raise [ArgumentError] if no nonempty audience can be assigned
     #
     # @example
     #   token = AccessToken.default(
@@ -73,12 +82,15 @@ module TokenAuthority
     #     scopes: ["read", "write"]
     #   )
     def self.default(exp:, user_id:, client_id:, resources: [], scopes: [])
-      # Use resources for aud claim if provided, otherwise fall back to config
-      aud = if resources.any?
-        (resources.size == 1) ? resources.first : resources
-      else
-        TokenAuthority.config.audience_url
+      config = TokenAuthority.config
+      resource_uris = config.canonical_resource_uris
+      resources = Array(config.legacy_resource_audience_url) if resources.empty?
+      audiences = resources.map { |uri| resource_uris.fetch(config.normalize_resource_uri(uri), uri) }.uniq
+      if audiences.empty? || audiences.any? { |uri| !uri.is_a?(String) || uri.blank? }
+        raise ArgumentError, "access token requires a nonempty audience"
       end
+
+      aud = audiences.one? ? audiences.first : audiences
 
       scope_claim = scopes.any? ? scopes.join(" ") : nil
 
@@ -97,6 +109,9 @@ module TokenAuthority
     # Decodes a JWT string into an AccessToken instance.
     #
     # @param token [String] the JWT-encoded access token
+    # @param expected_audience [String, nil] the receiving API's URI for validation.
+    #   Omit to use the unambiguous configured default, if any. If explicitly nil
+    #   or no default can be resolved, audience validation fails.
     #
     # @return [TokenAuthority::AccessToken] the decoded token instance
     #
@@ -105,8 +120,8 @@ module TokenAuthority
     # @example
     #   token = AccessToken.from_token(jwt_string)
     #   subject = token.sub
-    def self.from_token(token)
-      new(TokenAuthority::JsonWebToken.decode(token))
+    def self.from_token(token, expected_audience: TokenAuthority.config.access_token_audience_for)
+      new(TokenAuthority::JsonWebToken.decode(token), expected_audience:)
     end
 
     # Converts the token to a hash of JWT claims.
@@ -126,6 +141,11 @@ module TokenAuthority
     end
 
     private
+
+    def errors_for_revocable_claims?
+      # A token presented to the wrong API can still be valid at its intended API.
+      !errors.include?(:aud) && super
+    end
 
     # Returns the subject (user_id as string) from the associated session for validation.
     #

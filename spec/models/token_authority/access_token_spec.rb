@@ -9,7 +9,7 @@ RSpec.describe TokenAuthority::AccessToken, type: :model do
   let_it_be(:token_authority_authorization_grant) { create(:token_authority_authorization_grant, user:) }
   let(:token_authority_session) { create(:token_authority_session, token_authority_authorization_grant:) }
 
-  it_behaves_like "a model that validates token claims"
+  it_behaves_like "a model that validates token claims", revokes_on_audience_error: false
 
   describe "validations" do
     it { is_expected.to validate_presence_of(:sub) }
@@ -78,6 +78,20 @@ RSpec.describe TokenAuthority::AccessToken, type: :model do
         it "uses the configured audience URL" do
           access_token = described_class.default(exp:, user_id:, client_id:, resources: [])
           expect(access_token.aud).to eq(TokenAuthority.config.audience_url)
+        end
+      end
+
+      context "when no resource can be selected implicitly" do
+        before do
+          allow(TokenAuthority.config).to receive(:resources).and_return({
+            api: {resource: "https://api.example.com"},
+            files: {resource: "https://files.example.com"}
+          })
+        end
+
+        it "refuses to create a token without an audience" do
+          expect { described_class.default(exp:, user_id:, client_id:) }
+            .to raise_error(ArgumentError, "access token requires a nonempty audience")
         end
       end
 

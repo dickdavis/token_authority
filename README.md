@@ -148,6 +148,10 @@ class Api::V1::UsersController < ActionController::API
 
   private
 
+  def token_authority_resource_key
+    :api # Key in config.resources
+  end
+
   def require_read_scope
     return if token_scope.include?("read")
 
@@ -155,6 +159,12 @@ class Api::V1::UsersController < ActionController::API
   end
 end
 ```
+
+With multiple resources, each protected controller must return its own `config.resources` key from `token_authority_resource_key`. Choose the key in server code, not from a client-supplied resource value. A missing selection in a multi-resource setup or an unknown key returns `401 Unauthorized`.
+
+With one resource, you can omit the hook and use that resource's URI as the audience. If `config.token_audience_url` is also set, it must identify that same resource for the implicit default to apply. In a legacy setup with no resource registry, omit the hook to use `config.token_audience_url`.
+
+Access tokens use the configured URI spelling for their audiences. The API requires an exact, case-sensitive match against the audience string or one entry in the audience array. An audience mismatch returns `401 Unauthorized` without revoking the session.
 
 The concern automatically validates the access token on every request and provides:
 - `token_user` - Returns the authenticated user

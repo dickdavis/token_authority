@@ -31,6 +31,104 @@ RSpec.describe "Api::V1::Users", type: :request do
       end
     end
 
+    context "with a legacy audience and no resource registry" do
+      let(:access_token) do
+        build(:token_authority_access_token, token_authority_session:, scope:, aud: "https://legacy.example.com")
+      end
+
+      before do
+        allow(TokenAuthority.config).to receive(:token_issuer_url).and_return(TokenAuthority.config.issuer_url)
+        allow(TokenAuthority.config).to receive(:resources).and_return({})
+        allow(TokenAuthority.config).to receive(:token_audience_url).and_return("https://legacy.example.com")
+      end
+
+      it "accepts the configured default audience" do
+        call_endpoint
+        expect(response).to have_http_status(:ok)
+      end
+    end
+
+    context "with multiple configured APIs" do
+      let(:api_audience) { "https://api.example.com/v1/" }
+      let(:files_audience) { "https://files.example.com" }
+      let(:audience) { api_audience }
+      let(:resource_key) { :api }
+      let(:access_token) { build(:token_authority_access_token, token_authority_session:, scope:, aud: audience) }
+
+      before do
+        allow(TokenAuthority.config).to receive(:token_issuer_url).and_return(TokenAuthority.config.issuer_url)
+        allow(TokenAuthority.config).to receive(:resources).and_return({
+          api: {resource: api_audience}, files: {resource: files_audience}
+        })
+        allow(TokenAuthority.config).to receive(:token_audience_url).and_return(api_audience)
+        allow_any_instance_of(Api::V1::UsersController).to receive(:token_authority_resource_key).and_return(resource_key)
+      end
+
+      it "accepts the selected API's string audience" do
+        call_endpoint
+        expect(response).to have_http_status(:ok)
+      end
+
+      context "with multiple token audiences" do
+        let(:resource_key) { :files }
+        let(:audience) { [api_audience, files_audience] }
+
+        it "accepts an exact match that is not the first audience" do
+          call_endpoint
+          expect(response).to have_http_status(:ok)
+        end
+      end
+
+      context "with an audience for a different API" do
+        let(:audience) { files_audience }
+
+        it "rejects the request but leaves the session active" do
+          call_endpoint
+          expect(response).to have_http_status(:unauthorized)
+          expect(token_authority_session.reload).to be_created_status
+        end
+      end
+
+      {
+        "a prefix match" => "https://api.example.com/v1/extra",
+        "a case mismatch" => "https://API.example.com/v1/",
+        "a trailing slash mismatch" => "https://api.example.com/v1",
+        "a missing audience" => nil,
+        "an empty audience array" => [],
+        "a malformed audience array" => ["https://api.example.com/v1/", 123]
+      }.each do |description, value|
+        context "with #{description}" do
+          let(:audience) { value }
+
+          it "rejects the token without revoking the session" do
+            call_endpoint
+            expect(response).to have_http_status(:unauthorized)
+            expect(token_authority_session.reload).to be_created_status
+          end
+        end
+      end
+
+      context "without an API selection" do
+        let(:resource_key) { nil }
+
+        it "does not accept the first API's audience as a default" do
+          call_endpoint
+          expect(response).to have_http_status(:unauthorized)
+          expect(token_authority_session.reload).to be_created_status
+        end
+      end
+
+      context "with an unknown API selection" do
+        let(:resource_key) { :unknown }
+
+        it "does not fall back to the first API" do
+          call_endpoint
+          expect(response).to have_http_status(:unauthorized)
+          expect(token_authority_session.reload).to be_created_status
+        end
+      end
+    end
+
     context "with a valid access token without read scope" do
       let(:scope) { "write" }
 

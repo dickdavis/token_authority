@@ -255,6 +255,14 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
   end
 
   shared_examples "enforces the grant selection" do
+    before do
+      allow(TokenAuthority.config).to receive(:token_issuer_url).and_return(TokenAuthority.config.issuer_url)
+      entries = configured_resources.map.with_index do |(uri, name), index|
+        [:"api#{index}", {resource: uri, resource_name: name}]
+      end
+      allow(TokenAuthority.config).to receive(:resources).and_return(entries.to_h)
+    end
+
     context "with no granted resources" do
       let(:granted_resources) { [] }
 
@@ -286,7 +294,7 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
             call_endpoint
             expect(response).to have_http_status(:ok)
             access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
-            expect(access[:aud]).to eq(default_audience)
+            expect(access[:aud]).to eq("https://api1.example.com")
             expect(access).not_to have_key(:scope)
           end
         end
@@ -404,14 +412,23 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
         context "when narrowing the grant at exchange and refresh" do
           let(:resource) { granted_resources.first }
           let(:scope) { "read" }
+          let(:api_audience) { "#{granted_resources.first}/" }
+          let(:files_audience) { "#{granted_resources.last}/" }
 
-          it "retains the original resources and scopes across rotation" do
+          before do
+            allow(TokenAuthority.config).to receive(:token_issuer_url).and_return(TokenAuthority.config.issuer_url)
+            allow(TokenAuthority.config).to receive(:resources).and_return({
+              api: {resource: api_audience}, files: {resource: files_audience}
+            })
+          end
+
+          it "issues configured URI spellings and retains the full grant across rotation" do
             rfc8707_authorization_grant.update!(scopes: %w[read write])
             call_endpoint
             expect(response).to have_http_status(:ok)
             first_refresh = response.parsed_body.fetch("refresh_token")
             access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
-            expect(access).to include(aud: resource, scope: "read")
+            expect(access).to include(aud: api_audience, scope: "read")
             expect(TokenAuthority::JsonWebToken.decode(first_refresh)[:scope]).to eq("read write")
 
             post token_authority.refresh_session_path, params: {
@@ -421,13 +438,13 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
             expect(response).to have_http_status(:ok)
             rotated = response.parsed_body.fetch("refresh_token")
             access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
-            expect(access).to include(aud: granted_resources.last, scope: "write")
+            expect(access).to include(aud: files_audience, scope: "write")
             expect(TokenAuthority::JsonWebToken.decode(rotated)[:scope]).to eq("read write")
 
             post token_authority.refresh_session_path, params: {client_id:, grant_type: "refresh_token", refresh_token: rotated}
             expect(response).to have_http_status(:ok)
             access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
-            expect(access).to include(aud: granted_resources, scope: "read write")
+            expect(access).to include(aud: [api_audience, files_audience], scope: "read write")
           end
         end
 

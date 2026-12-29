@@ -226,6 +226,26 @@ RSpec.describe TokenAuthority::Configuration do
     end
   end
 
+  describe "normalized audience collisions" do
+    before do
+      config.require_scope = false
+      config.token_issuer_url = "https://auth.example.com"
+      config.resources = {
+        api: {resource: "https://api.example.com/"},
+        alias_api: {resource: "https://api.example.com"}
+      }
+    end
+
+    it "rejects conflicting spellings during configuration validation" do
+      expect { config.validate! }.to raise_error(TokenAuthority::ConfigurationError, /conflicting resource URI spellings/)
+    end
+
+    it "does not resolve an explicit audience from a conflicting configuration" do
+      expect { config.access_token_audience_for(:api) }
+        .to raise_error(TokenAuthority::ConfigurationError, /conflicting resource URI spellings/)
+    end
+  end
+
   describe "#normalize_resource_uri" do
     it "removes trailing slash from URI" do
       expect(config.normalize_resource_uri("https://api.example.com/")).to eq("https://api.example.com")

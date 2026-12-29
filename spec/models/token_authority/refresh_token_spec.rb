@@ -12,6 +12,13 @@ RSpec.describe TokenAuthority::RefreshToken, type: :model do
   it_behaves_like "a model that validates token claims"
 
   describe "callbacks" do
+    it "revokes the session when the issuer audience is missing" do
+      model.aud = ""
+      expect(model).not_to be_valid
+      expect(model.errors.of_kind?(:aud, :blank)).to be(true)
+      expect(token_authority_session.reload).to be_revoked_status
+    end
+
     describe "#expire_token_authority_session" do
       context "when the `exp` claim is blank" do
         it "updates the Session status to `expired`" do

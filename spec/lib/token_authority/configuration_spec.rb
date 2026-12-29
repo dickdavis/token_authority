@@ -240,8 +240,8 @@ RSpec.describe TokenAuthority::Configuration do
       expect { config.validate! }.to raise_error(TokenAuthority::ConfigurationError, /conflicting resource URI spellings/)
     end
 
-    it "does not resolve an explicit audience from a conflicting configuration" do
-      expect { config.access_token_audience_for(:api) }
+    it "does not resolve a requested resource from a conflicting configuration" do
+      expect { config.canonicalize_resource_indicators(["https://api.example.com"]) }
         .to raise_error(TokenAuthority::ConfigurationError, /conflicting resource URI spellings/)
     end
   end
@@ -429,7 +429,8 @@ RSpec.describe TokenAuthority::Configuration do
   end
 
   describe "#audience_url" do
-    it "returns token_audience_url when set" do
+    it "returns token_audience_url in optional-resource mode" do
+      config.require_resource = false
       config.token_audience_url = "https://api.example.com"
       config.resources = {
         api: {resource: "https://other.example.com"}
@@ -447,14 +448,13 @@ RSpec.describe TokenAuthority::Configuration do
       expect(config.audience_url).to eq("https://api.example.com")
     end
 
-    it "uses the first resource when multiple resources exist" do
-      config.token_audience_url = nil
+    it "does not pick the first resource when multiple resources exist" do
       config.resources = {
         api: {resource: "https://api.example.com"},
         mcp: {resource: "https://mcp.example.com"}
       }
 
-      expect(config.audience_url).to eq("https://api.example.com")
+      expect(config.audience_url).to be_nil
     end
 
     it "returns nil when no resources are configured" do

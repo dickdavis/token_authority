@@ -18,7 +18,7 @@ module TokenAuthority
     validate :resources_must_be_valid
     validate :scope_must_be_valid
 
-    # Returns the resources to issue the access token for, including any legacy default.
+    # Returns the exact audiences from the grant after any requested narrowing.
     def effective_resources
       resolve_resources(token_authority_authorization_grant&.resources)
     end

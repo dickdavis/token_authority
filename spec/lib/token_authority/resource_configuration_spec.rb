@@ -35,7 +35,6 @@ RSpec.describe TokenAuthority::Configuration, "resource resolution" do
     [{}, {resource: " "}, {resource: 5}].each do |entry|
       config.resources[:bad] = entry
       expect(config.access_token_audience_for).to be_nil
-      expect(config.access_token_audience_for(:bad)).to be_nil
       expect(config.canonical_resource_uris.values).to eq([uri])
       reason = entry[:resource].blank? ? "is missing the required :resource field" : "must have a string :resource field"
       expect { config.validate! }.to raise_error(TokenAuthority::ConfigurationError, "resource :bad #{reason}")

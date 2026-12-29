@@ -58,6 +58,7 @@ module TokenAuthority
       )
 
       if authorization_request.valid?
+        authorization_request.resources = authorization_request.effective_resources
         notify_event("authorization.request.validated",
           client_id: params[:client_id],
           validated_scopes: authorization_request.scope,

@@ -42,14 +42,6 @@ module TokenAuthority
 
     private
 
-    # Override with this API's config.resources key. Use trusted server configuration,
-    # not a value supplied by the caller. Nil allows only a single-audience default.
-    #
-    # @return [Symbol, String, nil]
-    def token_authority_resource_key
-      nil
-    end
-
     # Extracts, decodes, and validates the JWT access token.
     #
     # Verifies that:
@@ -71,8 +63,7 @@ module TokenAuthority
       raise TokenAuthority::MissingAuthorizationHeaderError if bearer_token_header.blank?
 
       token = bearer_token_header.split.last
-      expected_audience = TokenAuthority.config.access_token_audience_for(token_authority_resource_key)
-      access_token = TokenAuthority::AccessToken.from_token(token, expected_audience:)
+      access_token = TokenAuthority::AccessToken.from_token(token)
 
       oauth_session = TokenAuthority::Session.find_by(access_token_jti: access_token.jti)
       raise TokenAuthority::UnauthorizedAccessTokenError if oauth_session.blank?

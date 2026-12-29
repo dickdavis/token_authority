@@ -64,7 +64,7 @@ module TokenAuthority
     # A token request can narrow access without changing the refresh token's grant.
     #
     # @param grant [TokenAuthority::AuthorizationGrant] the authorization grant
-    # @param resources [Array<String>] resource indicators for the access token
+    # @param resources [Array<String>] exact audiences selected from the grant; empty uses the whole grant
     # @param scopes [Array<String>] scope tokens for the access token
     #
     # @yield allows the caller to update related records within the session creation
@@ -80,7 +80,10 @@ module TokenAuthority
 
       instrument("session.create") do
         access_token_expiration = client.access_token_duration.seconds.from_now.to_i
-        access_token = TokenAuthority::AccessToken.default(user_id:, client_id: client.public_id, exp: access_token_expiration, resources:, scopes:)
+        access_token = TokenAuthority::AccessToken.issue(
+          user_id:, client_id: client.public_id, exp: access_token_expiration,
+          audiences: resources.presence || grant.resources, scopes:
+        )
 
         refresh_token_expiration = client.refresh_token_duration.seconds.from_now.to_i
         refresh_token = TokenAuthority::RefreshToken.default(exp: refresh_token_expiration, scopes: Array(grant.scopes))

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.shared_examples "a model that validates token claims" do |revokes_on_audience_error: true|
+RSpec.shared_examples "a model that validates token claims" do
   describe "validations" do
     it "does not add any errors if all provided claims are valid" do
       expect(model).to be_valid
@@ -43,14 +43,6 @@ RSpec.shared_examples "a model that validates token claims" do |revokes_on_audie
     end
 
     describe "#revoke_token_authority_session" do
-      context "when the `aud` claim is invalid" do
-        it "preserves or revokes the session according to the token type" do
-          model.aud = ""
-          expect(model).not_to be_valid
-          expect(token_authority_session.reload.status).to eq(revokes_on_audience_error ? "revoked" : "created")
-        end
-      end
-
       context "when the `iss` claim is invalid" do
         it "updates the Session status to `revoked`" do
           model.iss = ""

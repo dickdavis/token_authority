@@ -9,7 +9,7 @@ RSpec.describe TokenAuthority::AccessToken, type: :model do
   let_it_be(:token_authority_authorization_grant) { create(:token_authority_authorization_grant, user:) }
   let(:token_authority_session) { create(:token_authority_session, token_authority_authorization_grant:) }
 
-  it_behaves_like "a model that validates token claims", revokes_on_audience_error: false
+  it_behaves_like "a model that validates token claims"
 
   describe "audience contract" do
     let(:config) { TokenAuthority.config.dup }
@@ -18,7 +18,7 @@ RSpec.describe TokenAuthority::AccessToken, type: :model do
     before do
       config.token_issuer_url = "http://localhost:3000/"
       config.resources = {api: {resource: uri}}
-      config.token_audience_url = nil
+      config.token_audience_url = uri
       allow(TokenAuthority).to receive(:config).and_return(config)
     end
 
@@ -32,7 +32,7 @@ RSpec.describe TokenAuthority::AccessToken, type: :model do
       claims = model.to_h.merge(aud: uri)
       encoded = TokenAuthority::JsonWebToken.encode(claims)
       tokens = [described_class.new(claims), described_class.from_token(encoded)]
-      config.resources = {}
+      config.token_audience_url = nil
       tokens.each { |token| expect(token).to be_valid }
       expect(described_class.new(claims)).not_to be_valid
       expect(described_class.new(claims, expected_audience: uri)).to be_valid
@@ -90,7 +90,7 @@ RSpec.describe TokenAuthority::AccessToken, type: :model do
     end
 
     it "rejects empty and malformed selections without a usable fallback" do
-      config.resources = {}
+      config.token_audience_url = nil
       [[], [nil], [uri, " "], [42]].each do |resources|
         expect { described_class.default(exp: 123, user_id: 42, client_id: "client", resources:) }
           .to raise_error(ArgumentError, "access token requires a nonempty audience")
@@ -110,6 +110,13 @@ RSpec.describe TokenAuthority::AccessToken, type: :model do
   end
 
   describe "callbacks" do
+    it "leaves the session active when the API audience is missing" do
+      model.aud = ""
+      expect(model).not_to be_valid
+      expect(model.errors.of_kind?(:aud, :blank)).to be(true)
+      expect(token_authority_session.reload).to be_created_status
+    end
+
     describe "#revoke_token_authority_session" do
       context "when the `sub` claim is invalid" do
         it "updates the Session status to `revoked`" do
@@ -168,15 +175,12 @@ RSpec.describe TokenAuthority::AccessToken, type: :model do
         end
       end
 
-      context "when no resource can be selected implicitly" do
+      context "when a resource is required" do
         before do
-          allow(TokenAuthority.config).to receive(:resources).and_return({
-            api: {resource: "https://api.example.com"},
-            files: {resource: "https://files.example.com"}
-          })
+          allow(TokenAuthority.config).to receive(:require_resource).and_return(true)
         end
 
-        it "refuses to create a token without an audience" do
+        it "ignores the optional-mode default rather than issuing without a selected resource" do
           expect { described_class.default(exp:, user_id:, client_id:) }
             .to raise_error(ArgumentError, "access token requires a nonempty audience")
         end

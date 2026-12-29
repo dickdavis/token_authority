@@ -111,11 +111,9 @@ RSpec.describe TokenAuthority::AuthorizationGrantsController, type: :request do
         }
       end
 
-      before do
-        allow(TokenAuthority.config).to receive(:resource_registry).and_return(configured_resources)
-        allow(TokenAuthority.config).to receive(:resources_enabled?).and_return(true)
-        start_authorization_flow(token_authority_client, resources:)
-      end
+      include_context "with configured resource URIs"
+
+      before { start_authorization_flow(token_authority_client, resources:) }
 
       it "displays resource URIs on the consent screen" do
         call_endpoint
@@ -149,11 +147,11 @@ RSpec.describe TokenAuthority::AuthorizationGrantsController, type: :request do
       context "when no resources are requested" do
         let(:resources) { [] }
 
-        it "does not display the resources section" do
+        it "displays the resolved provider default in the resources section" do
           call_endpoint
           aggregate_failures do
             expect(response).to have_http_status(:ok)
-            expect(response.body).not_to include("requesting access to")
+            expect(response.body).to include(TokenAuthority.config.token_audience_url)
           end
         end
       end

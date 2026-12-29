@@ -117,8 +117,7 @@ module TokenAuthority
     #   the subdomain and looks it up in this hash. If no match is found, the first
     #   resource in the hash is used as the default.
     #
-    #   For single-resource deployments, simply configure one entry - it will be used
-    #   for all requests regardless of subdomain.
+    #   With one resource, all metadata requests use that entry regardless of subdomain.
     #
     #   Each entry must include the :resource field (required per RFC 9728). The
     #   validate! method raises ConfigurationError if any entry is missing this field.
@@ -183,10 +182,17 @@ module TokenAuthority
     # ==========================================================================
 
     # @!attribute [rw] token_audience_url
-    #   The default audience (aud) claim for JWT access tokens per RFC 9068.
-    #   Identifies the intended recipient of the token (typically the API server).
-    #   @return [String, nil] the audience URL
+    #   The exact audience to grant when clients omit `resource` and
+    #   `require_resource` is false. It need not be a registered resource.
+    #   @return [String, nil]
     attr_accessor :token_audience_url
+
+    # @!attribute [rw] expected_access_token_audience
+    #   The exact audience accepted by this application's protected API.
+    #   Set it when the API is not the optional-mode default or the sole resource
+    #   in required mode. It does not affect which resources the issuer grants.
+    #   @return [String, nil]
+    attr_accessor :expected_access_token_audience
 
     # @!attribute [rw] token_issuer_url
     #   The issuer (iss) claim for JWT access tokens per RFC 9068.
@@ -337,6 +343,7 @@ module TokenAuthority
 
       # JWT Access Tokens (RFC 9068)
       @token_audience_url = nil
+      @expected_access_token_audience = nil
       @token_issuer_url = nil
       @default_access_token_duration = 300 # 5 minutes in seconds
       @default_refresh_token_duration = 1_209_600 # 14 days in seconds
@@ -383,17 +390,10 @@ module TokenAuthority
       resource_registry.any?
     end
 
-    # Builds a mapping of resource URIs to display names from resource configuration.
+    # Builds the RFC 8707 allowlist and consent-screen labels, keyed by normalized
+    # resource indicators. An entry without a name uses its normalized URI.
     #
-    # This derives the RFC 8707 resource allowlist from the resources configuration.
-    # Each configured resource's :resource URI becomes a key, with its :resource_name
-    # (or the URI itself) as the display name.
-    #
-    # The result is used for:
-    # - Validating resource indicators in authorization requests
-    # - Displaying resource names on the consent screen
-    #
-    # @return [Hash{String => String}] mapping of resource URIs to display names
+    # @return [Hash{String => String}] normalized resource URIs mapped to display names
     #
     # @example With resources configured
     #   config.resources = {
@@ -403,83 +403,35 @@ module TokenAuthority
     #   config.resource_registry
     #   # => { "https://api.example.com" => "REST API", "https://mcp.example.com" => "MCP Server" }
     def resource_registry
-      return {} unless resources.is_a?(Hash)
-
-      resources.each_with_object({}) do |(_key, config), registry|
-        next unless config.is_a?(Hash) && config[:resource].present?
-
-        uri = normalize_resource_uri(config[:resource])
-        registry[uri] = config[:resource_name] || uri
-      end
+      resource_lookup.display_names
     end
 
-    # Normalizes a resource URI for consistent comparison.
+    # Treats resource indicators that differ by one trailing slash as equivalent.
+    # Does not apply to JWT audience comparisons.
     #
-    # This method removes trailing slashes from resource URIs to ensure consistent
-    # matching between configured resources and client-provided resource parameters.
-    #
-    # @param uri [String] the resource URI to normalize
-    # @return [String] the normalized URI without trailing slash
-    #
-    # @example
-    #   normalize_resource_uri("https://mcp.example.com/")
-    #   # => "https://mcp.example.com"
+    # @param uri [String] the resource indicator
+    # @return [String] the comparison key, with at most one trailing slash removed
     def normalize_resource_uri(uri)
-      return uri if uri.blank?
-
-      uri.to_s.chomp("/")
+      ResourceRegistry.normalize_uri(uri)
     end
 
-    # Keeps resource indicator matching separate from exact JWT audience matching.
-    #
     # @return [Hash{String => String}] normalized resource URIs mapped to their configured spelling
     # @raise [ConfigurationError] if different spellings normalize to the same URI
     def canonical_resource_uris
-      return {} unless resources.is_a?(Hash)
-
-      resources.each_value.with_object({}) do |config, uris|
-        uri = config[:resource] if config.is_a?(Hash)
-        next unless uri.is_a?(String) && uri.present?
-
-        normalized = normalize_resource_uri(uri)
-        if uris.key?(normalized) && uris[normalized] != uri
-          raise ConfigurationError, "conflicting resource URI spellings for #{normalized}"
-        end
-
-        uris[normalized] = uri
-      end
+      resource_lookup.canonical_uris
     end
 
-    # Validates the configuration for internal consistency.
-    # Ensures that required features are properly configured before use.
+    # Checks configuration on demand, without changing it.
     #
-    # @raise [ConfigurationError] if require_scope is true but scopes are not configured
-    # @raise [ConfigurationError] if require_resource is true but no resources are configured
-    # @raise [ConfigurationError] if any resource entry is missing the required :resource field
-    # @raise [ConfigurationError] if no issuer URL is available
+    # @raise [ConfigurationError] if required scopes, resources, or issuer are missing,
+    #   or resource entries are malformed or conflict
     # @return [void]
     def validate!
       if require_scope && !scopes_enabled?
         raise ConfigurationError, "require_scope is true but no scopes are configured"
       end
 
-      unless resources.nil? || resources.is_a?(Hash)
-        raise ConfigurationError, "resources must be a hash"
-      end
-
-      resources&.each do |key, config|
-        unless config.is_a?(Hash)
-          raise ConfigurationError, "resource :#{key} must be a hash"
-        end
-
-        if config[:resource].blank?
-          raise ConfigurationError, "resource :#{key} is missing the required :resource field"
-        end
-
-        unless config[:resource].is_a?(String)
-          raise ConfigurationError, "resource :#{key} must have a string :resource field"
-        end
-      end
+      resource_lookup.validate_entries!
 
       if require_resource && !resources_enabled?
         raise ConfigurationError, "require_resource is true but no resources are configured"
@@ -493,108 +445,42 @@ module TokenAuthority
       end
     end
 
-    # Resolves protected resource configuration using subdomain-aware lookup.
+    # Selects metadata by key, falling back to the first configured entry.
+    # This fallback is for discovery, not token validation.
     #
-    # Lookup strategy:
-    # 1. If resource_key is present, look it up as a symbol in resources
-    # 2. If not found or resource_key is blank, use the first resource in the hash
-    # 3. If resources is empty, return nil (controller will 404)
-    #
-    # @param resource_key [String, nil] the subdomain or lookup key
+    # @param resource_key [String, Symbol, nil] the subdomain or lookup key
     # @return [Hash, nil] the resource metadata, or nil if not configured
-    #
-    # @example Subdomain-specific lookup
-    #   config.resources = { api: { resource: "https://api.example.com" } }
-    #   config.protected_resource_for("api")  # => { resource: "https://api.example.com" }
-    #
-    # @example Fallback to first resource
-    #   config.resources = { api: { resource: "https://api.example.com" } }
-    #   config.protected_resource_for("unknown")  # => { resource: "https://api.example.com" }
-    #
-    # @example Not configured
-    #   config.resources = {}
-    #   config.protected_resource_for(nil)  # => nil (will cause 404)
     def protected_resource_for(resource_key)
-      return nil unless resources.is_a?(Hash) && resources.any?
-
-      # Try subdomain lookup first, fall back to first resource
-      if resource_key.present?
-        resources[resource_key.to_sym] || resources.values.first
-      else
-        resources.values.first
-      end
+      resource_lookup.protected_resource_for(resource_key)
     end
 
-    # Returns the effective audience URL for JWT tokens.
+    # Returns the conventional receiving audience when the application has not
+    # specified a separate expectation. Never selects a first entry from several.
     #
-    # The audience URL is determined as follows:
-    # 1. If token_audience_url is set, use that value
-    # 2. Otherwise, derive from the first resource's :resource URL
-    #
-    # @return [String, nil] the audience URL, or nil if not configured
-    #
-    # @example Explicit audience URL
-    #   config.token_audience_url = "https://api.example.com"
-    #   config.audience_url  # => "https://api.example.com"
-    #
-    # @example Derived from resources
-    #   config.token_audience_url = nil
-    #   config.resources = { api: { resource: "https://api.example.com" } }
-    #   config.audience_url  # => "https://api.example.com"
+    # @return [String, nil]
     def audience_url
-      return token_audience_url if token_audience_url.present?
-
-      # Derive from first resource's :resource URL
-      return nil unless resources.is_a?(Hash) && resources.any?
-
-      first_resource = resources.values.first
-      return nil unless first_resource.is_a?(Hash)
-
-      first_resource[:resource]
+      require_resource ? resource_lookup.sole_audience : default_access_token_audience
     end
 
-    # Resolves the implicit audience for grants issued without a resource selection.
-    # An explicit default must identify the same API as the sole registered resource.
-    #
-    # @return [String, nil] the legacy audience, or nil when there is no unambiguous default
-    def legacy_resource_audience_url
-      audience = audience_url
-      return unless audience.is_a?(String) && audience.present?
-      return audience if resources.nil? || resources == {}
-      return unless resources.is_a?(Hash) && resources.one?
-
-      entry = resources.values.first
-      uri = entry[:resource] if entry.is_a?(Hash)
-      audience if uri.is_a?(String) && uri.present? && normalize_resource_uri(uri) == normalize_resource_uri(audience)
+    # Returns the exact fallback for omitted resource indicators. An explicit
+    # resource request is matched against the registry instead.
+    # @return [String, nil]
+    def default_access_token_audience
+      audience_string(token_audience_url) unless require_resource
     end
 
-    # Selects the audience the receiving API must match exactly.
-    # With no key, uses the sole registered URI if any explicit default agrees,
-    # or the legacy audience when no resources are configured. Never chooses the
-    # first entry of a multi-resource configuration.
-    #
-    # @param resource_key [String, Symbol, nil] server-selected key from `resources`
-    # @return [String, nil] the exact audience, or nil if the key or default cannot be resolved
-    # @raise [ConfigurationError] if different spellings normalize to the same URI
-    #
-    # @example
-    #   config.resources = {api: {resource: "https://api.example.com/"}}
-    #   config.access_token_audience_for("api") # => "https://api.example.com/"
-    #   config.access_token_audience_for(:unknown) # => nil
-    def access_token_audience_for(resource_key = nil)
-      if resource_key.nil?
-        audience = legacy_resource_audience_url
-        return canonical_resource_uris.fetch(normalize_resource_uri(audience), audience)
-      end
+    # Returns the single audience this application accepts, or nil when it cannot
+    # identify one. This value does not authorize issuance.
+    # @return [String, nil]
+    def access_token_audience_for
+      return audience_url if expected_access_token_audience.nil?
 
-      return unless resources.is_a?(Hash)
-      return unless resource_key.is_a?(String) || resource_key.is_a?(Symbol)
+      audience_string(expected_access_token_audience)
+    end
 
-      resource = resources[resource_key.to_sym]
-      uri = resource[:resource] if resource.is_a?(Hash)
-      return unless uri.is_a?(String) && uri.present?
-
-      canonical_resource_uris[normalize_resource_uri(uri)]
+    # @api private
+    def canonicalize_resource_indicators(indicators)
+      resource_lookup.canonicalize(indicators)
     end
 
     # Returns the effective issuer URL for JWT tokens.
@@ -626,6 +512,16 @@ module TokenAuthority
       return nil unless auth_servers.is_a?(Array) && auth_servers.any?
 
       auth_servers.first
+    end
+
+    private
+
+    def audience_string(value)
+      value if value.is_a?(String) && value.present?
+    end
+
+    def resource_lookup
+      ResourceRegistry.new(resources)
     end
   end
 

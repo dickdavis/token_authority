@@ -14,12 +14,11 @@ RSpec.describe "Api::V1::Users", type: :request do
     let(:encoded_token) { access_token.to_encoded_token }
     let(:headers) { {"AUTHORIZATION" => "Bearer #{encoded_token}"} }
 
-    let(:path) { "/api/v1/users/current" }
     let(:configuration) do
       TokenAuthority.config.dup.tap { |config| config.token_issuer_url = "http://localhost:3000/" }
     end
 
-    subject(:call_endpoint) { get path, headers: }
+    subject(:call_endpoint) { get "/api/v1/users/current", headers: }
 
     context "with a valid access token with read scope" do
       it "returns the current user data" do
@@ -57,7 +56,7 @@ RSpec.describe "Api::V1::Users", type: :request do
       let(:api_audience) { "https://api.example.com/v1/" }
       let(:files_audience) { "https://files.example.com" }
       let(:audience) { api_audience }
-      let(:path) { "/api/v1/primary/users/current" }
+      let(:expected_audience) { api_audience }
       let(:access_token) { build(:token_authority_access_token, token_authority_session:, scope:, aud: audience) }
 
       before do
@@ -65,18 +64,19 @@ RSpec.describe "Api::V1::Users", type: :request do
           api: {resource: api_audience},
           files: {resource: files_audience, scopes_supported: ["read"]}
         }
-        configuration.token_audience_url = api_audience
+        configuration.require_resource = true
+        configuration.token_audience_url = files_audience
+        configuration.expected_access_token_audience = expected_audience
         allow(TokenAuthority).to receive(:config).and_return(configuration)
       end
 
-      it "accepts the selected API's string audience" do
+      it "accepts the application's exact expected audience" do
         call_endpoint
         expect(response).to have_http_status(:ok)
       end
 
       context "with multiple token audiences" do
-        let(:path) { "/api/v1/files/users/current" }
-        let(:audience) { [api_audience, files_audience] }
+        let(:audience) { [files_audience, api_audience] }
 
         it "accepts an exact match that is not the first audience" do
           call_endpoint
@@ -100,7 +100,8 @@ RSpec.describe "Api::V1::Users", type: :request do
           )
           expect(token_authority_session.reload).to be_created_status
 
-          get("/api/v1/files/users/current", headers:)
+          configuration.expected_access_token_audience = files_audience
+          get("/api/v1/users/current", headers:)
           expect(response).to have_http_status(:ok)
           expect(response.parsed_body).to eq("id" => user.id, "email" => user.email)
         end
@@ -125,23 +126,27 @@ RSpec.describe "Api::V1::Users", type: :request do
         end
       end
 
-      context "without an API selection" do
-        let(:path) { "/api/v1/users/current" }
+      context "without an explicit expected audience" do
+        let(:expected_audience) { nil }
 
-        it "does not accept the first API's audience as a default" do
+        it "does not accept the first resource in required-resource mode" do
           call_endpoint
           expect(response).to have_http_status(:unauthorized)
           expect(token_authority_session.reload).to be_created_status
         end
-      end
 
-      context "with an unknown API selection" do
-        let(:path) { "/api/v1/unconfigured/users/current" }
-
-        it "does not fall back to the first API" do
+        it "does not use the issuance default in required-resource mode" do
+          configuration.token_audience_url = api_audience
           call_endpoint
           expect(response).to have_http_status(:unauthorized)
           expect(token_authority_session.reload).to be_created_status
+        end
+
+        it "uses the provider default in optional-resource mode" do
+          configuration.require_resource = false
+          configuration.token_audience_url = api_audience
+          call_endpoint
+          expect(response).to have_http_status(:ok)
         end
       end
     end

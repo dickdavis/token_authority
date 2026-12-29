@@ -49,9 +49,12 @@ module TokenAuthority
     private
 
     def resolve_resources(granted)
-      return resources if resources.any?
+      audiences = Array(granted)
+      return audiences if resources.empty?
 
-      granted.presence || Array(TokenAuthority.config.legacy_resource_audience_url)
+      config = TokenAuthority.config
+      by_indicator = audiences.index_by { |uri| config.normalize_resource_uri(uri) }
+      resources.map { |uri| by_indicator.fetch(config.normalize_resource_uri(uri)) }
     end
 
     # Validates that a single resource URI meets RFC 8707 requirements.
@@ -87,21 +90,13 @@ module TokenAuthority
       resources.all? { |uri| valid_resource_uri?(uri) }
     end
 
-    # Checks if all requested resources are in the allowed resources list.
-    #
-    # Returns true if resource indicators are not enabled in configuration.
-    # URIs are normalized (trailing slashes removed) before comparison for
-    # interoperability.
-    #
-    # @return [Boolean] true if all resources are allowed
+    # Checks explicit resource indicators against registered URI spellings.
+    # The grant keeps the audience spelling, independent of this comparison.
     # @api private
     def allowed_resources?
-      return true unless TokenAuthority.config.resources_enabled?
-
-      resources.all? do |uri|
-        normalized_uri = TokenAuthority.config.normalize_resource_uri(uri)
-        TokenAuthority.config.resource_registry.key?(normalized_uri)
-      end
+      config = TokenAuthority.config
+      registered = config.canonical_resource_uris
+      resources.all? { |uri| registered.key?(config.normalize_resource_uri(uri)) }
     end
 
     # Checks if the current resources are a subset of the granted resources.

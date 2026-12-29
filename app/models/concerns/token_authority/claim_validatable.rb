@@ -7,9 +7,8 @@ module TokenAuthority
   # iss, jti) and integrates with the Session model to automatically update session
   # status when tokens fail validation.
   #
-  # When validation fails for revocable claims (aud, iss, user_id), the associated
-  # session is marked as revoked. When validation fails for expirable claims (exp),
-  # the session is marked as expired.
+  # Token models can suppress revocation for particular errors and opt out of
+  # session expiration. When both callbacks run, revocation takes precedence.
   #
   # @example Including in a token model
   #   class MyToken
@@ -34,6 +33,7 @@ module TokenAuthority
       include ActiveModel::Validations::Callbacks
 
       class_attribute :expire_session_on_expiration, default: true
+      class_attribute :revocation_suppressing_claims, instance_accessor: false, default: [].freeze
 
       attr_accessor :aud, :exp, :iat, :iss, :jti
 
@@ -82,6 +82,7 @@ module TokenAuthority
     end
 
     def errors_for_revocable_claims?
+      return false if self.class.revocation_suppressing_claims.any? { |claim| errors.include?(claim) }
       return false if skip_token_authority_session_update?
 
       errors.attribute_names.intersect?(REVOCABLE_CLAIMS)

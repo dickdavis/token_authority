@@ -289,30 +289,28 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
         end
       end
 
-      context "with one registered resource" do
+      context "with one registered resource and matching default" do
         let(:configured_resources) { {"https://api1.example.com" => "API 1"} }
+        let(:default_audience) { "https://api1.example.com/" }
 
-        context "when the default audience identifies the registered API" do
-          let(:default_audience) { "https://api1.example.com/" }
-
-          it "issues a token for the default audience without adding scopes" do
-            call_endpoint
-            expect(response).to have_http_status(:ok)
-            access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
-            expect(access[:aud]).to eq("https://api1.example.com")
-            expect(access).not_to have_key(:scope)
-          end
+        it "does not retroactively bind the grant to the default" do
+          call_endpoint
+          expect(response).to have_http_status(:bad_request)
+          expect(response.parsed_body).to eq("error" => "invalid_target")
         end
+      end
+    end
 
-        context "when the default audience identifies a different API" do
-          let(:default_audience) { "https://other.example.com" }
+    context "with a previously bound default outside the registry" do
+      let(:granted_resources) { ["https://approved.example.com/"] }
+      let(:default_audience) { "https://new-default.example.com" }
 
-          it "rejects the request rather than issuing a token for the conflicting audience" do
-            call_endpoint
-            expect(response).to have_http_status(:bad_request)
-            expect(response.parsed_body).to eq("error" => "invalid_target")
-          end
-        end
+      it "uses the approved audience without adding scopes" do
+        call_endpoint
+        expect(response).to have_http_status(:ok)
+        access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
+        expect(access[:aud]).to eq(granted_resources.first)
+        expect(access).not_to have_key(:scope)
       end
     end
 
@@ -409,10 +407,11 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
         it_behaves_like "enforces the grant selection"
 
         context "when narrowing the grant at exchange and refresh" do
-          let(:resource) { granted_resources.first }
+          let(:api_audience) { "https://api1.example.com/" }
+          let(:files_audience) { "https://api2.example.com/" }
+          let(:granted_resources) { [api_audience, files_audience] }
+          let(:resource) { api_audience.chomp("/") }
           let(:scope) { "read" }
-          let(:api_audience) { "#{granted_resources.first}/" }
-          let(:files_audience) { "#{granted_resources.last}/" }
           let(:configured_resources) { {api_audience => "API", files_audience => "Files"} }
 
           it "issues configured URI spellings and retains the full grant across rotation" do

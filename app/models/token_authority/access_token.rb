@@ -31,7 +31,14 @@ module TokenAuthority
   class AccessToken
     include TokenAuthority::ClaimValidatable
 
+    DEFAULT_AUDIENCE_RESOLVER = -> { TokenAuthority.config.access_token_audience_for }
+    private_constant :DEFAULT_AUDIENCE_RESOLVER
+
     self.expire_session_on_expiration = false
+
+    # A token may have been sent to the wrong API. Don't revoke its session on
+    # an audience failure, even when validation reports other claim errors.
+    self.revocation_suppressing_claims = %i[aud].freeze
 
     # @!attribute [rw] sub
     #   The subject identifier (resource owner) per RFC 9068.
@@ -53,8 +60,9 @@ module TokenAuthority
     end
     validates :sub, presence: true, comparison: {equal_to: :sub_from_token_authority_session}
 
-    # The expected audience is server configuration, not a JWT claim.
-    def initialize(attributes = nil, expected_audience: TokenAuthority.config.access_token_audience_for, **claims)
+    # The expected audience is captured at construction, not assigned as a claim.
+    # Positional attributes take precedence over keyword claims when both are supplied.
+    def initialize(attributes = nil, expected_audience: DEFAULT_AUDIENCE_RESOLVER.call, **claims)
       @expected_audience = expected_audience
       super(attributes || claims)
     end
@@ -62,7 +70,7 @@ module TokenAuthority
     # Creates a new access token with default claims per RFC 9068.
     #
     # Resource indicators use their configured URI spelling in the audience claim.
-    # Without resource indicators, only an unambiguous legacy audience applies.
+    # Without resource indicators, only the exact optional-mode default applies.
     #
     # @param exp [Time, Integer] token expiration time
     # @param user_id [Integer] the user ID (converted to string for sub claim)
@@ -83,15 +91,19 @@ module TokenAuthority
     #   )
     def self.default(exp:, user_id:, client_id:, resources: [], scopes: [])
       config = TokenAuthority.config
-      resource_uris = config.canonical_resource_uris
-      resources = Array(config.legacy_resource_audience_url) if resources.empty?
-      audiences = resources.map { |uri| resource_uris.fetch(config.normalize_resource_uri(uri), uri) }.uniq
+      audiences = resources.empty? ? Array(config.default_access_token_audience) : config.canonicalize_resource_indicators(resources)
+      issue(exp:, user_id:, client_id:, audiences:, scopes:)
+    end
+
+    # Builds the claims for audiences already approved by the issuer; never looks them up again.
+    # @api private
+    def self.issue(exp:, user_id:, client_id:, audiences:, scopes: [])
+      audiences = Array(audiences).uniq
       if audiences.empty? || audiences.any? { |uri| !uri.is_a?(String) || uri.blank? }
         raise ArgumentError, "access token requires a nonempty audience"
       end
 
       aud = audiences.one? ? audiences.first : audiences
-
       scope_claim = scopes.any? ? scopes.join(" ") : nil
 
       new(
@@ -110,8 +122,8 @@ module TokenAuthority
     #
     # @param token [String] the JWT-encoded access token
     # @param expected_audience [String, nil] the receiving API's URI for validation.
-    #   Omit to use the unambiguous configured default, if any. If explicitly nil
-    #   or no default can be resolved, audience validation fails.
+    #   Omit to capture the current unambiguous default before decoding. Pass nil
+    #   to supply no expected audience, even if a default is configured.
     #
     # @return [TokenAuthority::AccessToken] the decoded token instance
     #
@@ -120,7 +132,7 @@ module TokenAuthority
     # @example
     #   token = AccessToken.from_token(jwt_string)
     #   subject = token.sub
-    def self.from_token(token, expected_audience: TokenAuthority.config.access_token_audience_for)
+    def self.from_token(token, expected_audience: DEFAULT_AUDIENCE_RESOLVER.call)
       new(TokenAuthority::JsonWebToken.decode(token), expected_audience:)
     end
 
@@ -141,11 +153,6 @@ module TokenAuthority
     end
 
     private
-
-    def errors_for_revocable_claims?
-      # A token presented to the wrong API can still be valid at its intended API.
-      !errors.include?(:aud) && super
-    end
 
     # Returns the subject (user_id as string) from the associated session for validation.
     #

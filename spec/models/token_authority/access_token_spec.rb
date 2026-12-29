@@ -11,6 +11,93 @@ RSpec.describe TokenAuthority::AccessToken, type: :model do
 
   it_behaves_like "a model that validates token claims", revokes_on_audience_error: false
 
+  describe "audience contract" do
+    let(:config) { TokenAuthority.config.dup }
+    let(:uri) { "https://api.example/" }
+
+    before do
+      config.token_issuer_url = "http://localhost:3000/"
+      config.resources = {api: {resource: uri}}
+      config.token_audience_url = nil
+      allow(TokenAuthority).to receive(:config).and_return(config)
+    end
+
+    it "keeps positional attributes ahead of keyword claims" do
+      expect(described_class.new.to_h).to eq({})
+      expect(described_class.new(aud: uri).to_h).to eq(aud: uri)
+      expect(described_class.new({aud: uri}, sub: "ignored").to_h).to eq(aud: uri)
+    end
+
+    it "captures defaults at construction and distinguishes explicit nil" do
+      claims = model.to_h.merge(aud: uri)
+      encoded = TokenAuthority::JsonWebToken.encode(claims)
+      tokens = [described_class.new(claims), described_class.from_token(encoded)]
+      config.resources = {}
+      tokens.each { |token| expect(token).to be_valid }
+      expect(described_class.new(claims)).not_to be_valid
+      expect(described_class.new(claims, expected_audience: uri)).to be_valid
+      expect(described_class.from_token(encoded, expected_audience: uri)).to be_valid
+      config.token_audience_url = uri
+      [described_class.new(claims, expected_audience: nil), described_class.from_token(encoded, expected_audience: nil)].each do |token|
+        expect(token.to_h.except(:exp)).to eq(claims.except(:exp))
+        expect(token).not_to be_valid
+        expect(token.errors.of_kind?(:aud, :invalid)).to be(true)
+      end
+    end
+
+    it "does not accept validation context in a decoded claim hash" do
+      encoded = TokenAuthority::JsonWebToken.encode(model.to_h.merge(expected_audience: uri))
+      expect { described_class.from_token(encoded) }.to raise_error(ActiveModel::UnknownAttributeError)
+      expect { described_class.from_token("malformed") }.to raise_error(JWT::DecodeError)
+    end
+
+    it "requires exact membership in a well-formed audience" do
+      [uri, ["other", uri], [uri, "other"]].each do |aud|
+        model.aud = aud
+        expect(model).to be_valid
+      end
+      [nil, "", [], uri.upcase, uri.chomp("/"), "#{uri}path", [uri, nil], ["", uri], [uri, 1]].each do |aud|
+        model.aud = aud
+        expect(model).not_to be_valid
+        expect(model.errors.of_kind?(:aud, aud.blank? ? :blank : :invalid)).to be(true)
+      end
+      expect(token_authority_session.reload.status).to eq("created")
+    end
+
+    %i[iss sub].each do |claim|
+      it "suppresses revocation even with a simultaneous #{claim} error" do
+        model.assign_attributes(:aud => "other", claim => "other")
+        expect(model).not_to be_valid
+        expect(model.errors.attribute_names).to include(:aud, claim)
+        expect(token_authority_session.reload.status).to eq("created")
+      end
+    end
+
+    it "serializes only claims, preserving first occurrence after canonicalization" do
+      Timecop.freeze do
+        exp = 1.hour.from_now.to_i
+        resources = ["unregistered", uri.chomp("/"), uri, "unregistered"]
+        token = described_class.default(exp:, user_id: 42, client_id: "client", resources:, scopes: %w[read write])
+        expect(TokenAuthority::JsonWebToken.decode(token.to_encoded_token).symbolize_keys).to eq(
+          aud: ["unregistered", uri], exp:, iat: Time.zone.now.to_i, iss: config.issuer_url,
+          sub: "42", client_id: "client", scope: "read write", jti: token.jti
+        )
+        expect(token.jti).to match(TokenAuthority::Session::VALID_UUID_REGEX)
+        single = described_class.default(exp:, user_id: 42, client_id: "client", resources: [uri, uri.chomp("/")])
+        expect(single.aud).to eq(uri)
+        expect(TokenAuthority::JsonWebToken.decode(single.to_encoded_token)).not_to have_key(:scope)
+      end
+    end
+
+    it "rejects empty and malformed selections without a usable fallback" do
+      config.resources = {}
+      [[], [nil], [uri, " "], [42]].each do |resources|
+        expect { described_class.default(exp: 123, user_id: 42, client_id: "client", resources:) }
+          .to raise_error(ArgumentError, "access token requires a nonempty audience")
+      end
+    end
+  end
+
   describe "validations" do
     it { is_expected.to validate_presence_of(:sub) }
 

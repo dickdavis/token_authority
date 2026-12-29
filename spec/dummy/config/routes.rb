@@ -5,6 +5,9 @@ Rails.application.routes.draw do
   namespace :api do
     namespace :v1 do
       get "users/current", to: "users#current"
+      get "primary/users/current", to: "primary_users#current"
+      get "files/users/current", to: "files_users#current"
+      get "unconfigured/users/current", to: "unconfigured_users#current"
     end
   end
 

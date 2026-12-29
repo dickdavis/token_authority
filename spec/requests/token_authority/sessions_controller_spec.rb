@@ -254,15 +254,22 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
     end
   end
 
-  shared_examples "enforces the grant selection" do
-    before do
-      allow(TokenAuthority.config).to receive(:token_issuer_url).and_return(TokenAuthority.config.issuer_url)
-      entries = configured_resources.map.with_index do |(uri, name), index|
-        [:"api#{index}", {resource: uri, resource_name: name}]
-      end
-      allow(TokenAuthority.config).to receive(:resources).and_return(entries.to_h)
-    end
+  shared_context "with configured resources for token requests" do
+    let(:default_audience) { nil }
 
+    before do
+      config = TokenAuthority.config.dup
+      config.token_issuer_url = "http://localhost:3000/"
+      config.token_audience_url = default_audience
+      config.scopes = {"read" => "Read", "write" => "Write"}
+      config.resources = configured_resources.map.with_index do |(uri, name), index|
+        [:"api#{index}", {resource: uri, resource_name: name}]
+      end.to_h
+      allow(TokenAuthority).to receive(:config).and_return(config)
+    end
+  end
+
+  shared_examples "enforces the grant selection" do
     context "with no granted resources" do
       let(:granted_resources) { [] }
 
@@ -288,8 +295,6 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
         context "when the default audience identifies the registered API" do
           let(:default_audience) { "https://api1.example.com/" }
 
-          before { allow(TokenAuthority.config).to receive(:token_audience_url).and_return(default_audience) }
-
           it "issues a token for the default audience without adding scopes" do
             call_endpoint
             expect(response).to have_http_status(:ok)
@@ -300,9 +305,7 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
         end
 
         context "when the default audience identifies a different API" do
-          before do
-            allow(TokenAuthority.config).to receive(:token_audience_url).and_return("https://other.example.com")
-          end
+          let(:default_audience) { "https://other.example.com" }
 
           it "rejects the request rather than issuing a token for the conflicting audience" do
             call_endpoint
@@ -366,11 +369,7 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
           }
         end
 
-        before do
-          allow(TokenAuthority.config).to receive(:resource_registry).and_return(configured_resources)
-          allow(TokenAuthority.config).to receive(:resources_enabled?).and_return(true)
-          allow(TokenAuthority.config).to receive(:scopes).and_return({"read" => "Read", "write" => "Write"})
-        end
+        include_context "with configured resources for token requests"
 
         context "when no resource parameter is provided at token exchange" do
           it "targets the granted APIs with the access token and the issuer with the refresh token" do
@@ -414,13 +413,7 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
           let(:scope) { "read" }
           let(:api_audience) { "#{granted_resources.first}/" }
           let(:files_audience) { "#{granted_resources.last}/" }
-
-          before do
-            allow(TokenAuthority.config).to receive(:token_issuer_url).and_return(TokenAuthority.config.issuer_url)
-            allow(TokenAuthority.config).to receive(:resources).and_return({
-              api: {resource: api_audience}, files: {resource: files_audience}
-            })
-          end
+          let(:configured_resources) { {api_audience => "API", files_audience => "Files"} }
 
           it "issues configured URI spellings and retains the full grant across rotation" do
             rfc8707_authorization_grant.update!(scopes: %w[read write])
@@ -794,11 +787,7 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
           }
         end
 
-        before do
-          allow(TokenAuthority.config).to receive(:resource_registry).and_return(configured_resources)
-          allow(TokenAuthority.config).to receive(:resources_enabled?).and_return(true)
-          allow(TokenAuthority.config).to receive(:scopes).and_return({"read" => "Read", "write" => "Write"})
-        end
+        include_context "with configured resources for token requests"
 
         it_behaves_like "enforces the grant selection"
 
@@ -837,10 +826,7 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
         end
 
         context "when RFC 8707 is disabled (no resources configured)" do
-          before do
-            allow(TokenAuthority.config).to receive(:resource_registry).and_return({})
-            allow(TokenAuthority.config).to receive(:resources_enabled?).and_return(false)
-          end
+          let(:configured_resources) { {} }
 
           context "when no resource is provided" do
             let(:resource) { nil }

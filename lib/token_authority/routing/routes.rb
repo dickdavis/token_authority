@@ -4,12 +4,10 @@ module ActionDispatch
   module Routing
     class Mapper
       ##
-      # Registers authorization server routes including OAuth endpoints and RFC 8414 metadata.
+      # Registers OAuth endpoints, RFC 8414 metadata, and the RFC 7517 public key set.
       #
-      # This is the primary route helper for setting up OAuth authorization server functionality.
-      # It registers two things:
-      # 1. The RFC 8414 metadata endpoint at /.well-known/oauth-authorization-server
-      # 2. The full TokenAuthority engine at your chosen mount path
+      # Discovery is served at /.well-known/oauth-authorization-server. The engine and
+      # its jwks.json endpoint share the chosen mount path and route constraints.
       #
       # The metadata endpoint receives the mount path as a parameter so it can generate
       # correct URLs for the authorization and token endpoints in its response. This allows
@@ -40,6 +38,8 @@ module ActionDispatch
         get "/.well-known/oauth-authorization-server",
           to: "token_authority/metadata#show",
           defaults: {mount_path: at}
+
+        get "#{at.to_s.chomp("/")}/jwks.json", to: "token_authority/jwks#show", format: false
 
         mount TokenAuthority::Engine => at
       end

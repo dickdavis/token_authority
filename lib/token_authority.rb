@@ -1,3 +1,6 @@
+require "openssl"
+require "jwt"
+
 require "token_authority/version"
 require "token_authority/engine"
 require "token_authority/resource_registry"

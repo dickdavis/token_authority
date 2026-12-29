@@ -41,8 +41,11 @@ Configure TokenAuthority in the generated initializer. TokenAuthority is configu
 ```ruby
 # config/initializers/token_authority.rb
 TokenAuthority.configure do |config|
-  # The secret key used for signing JWT tokens
-  config.secret_key = Rails.application.credentials.secret_key_base
+  config.secret_key = Rails.application.credentials.secret_key_base || Rails.application.secret_key_base
+  signing = Rails.application.credentials.fetch(:token_authority)
+  config.active_signing_key_id = signing.fetch(:active_signing_key_id)
+  config.private_signing_key = signing.fetch(:private_signing_key)
+  config.public_signing_keys = signing.fetch(:public_signing_keys)
 
   # Define available scopes (required by default)
   config.scopes = {
@@ -60,14 +63,21 @@ TokenAuthority.configure do |config|
       scopes_supported: %w[read write],
       authorization_servers: ["https://example.com"],
       bearer_methods_supported: ["header"],
-      jwks_uri: "https://example.com/.well-known/jwks.json",
       resource_documentation: "https://example.com/docs/api",
       resource_policy_uri: "https://example.com/privacy",
       resource_tos_uri: "https://example.com/terms"
     }
   }
+
+  config.validate!
 end
 ```
+
+In encrypted Rails credentials, add these fields under `token_authority`:
+
+- `active_signing_key_id`: a unique string for the key that signs new tokens.
+- `private_signing_key`: an unencrypted RSA private PEM of at least 2048 bits. Do not commit it or put it in the public key list.
+- `public_signing_keys`: a list of `{kid, public_key}` entries. Include the matching public PEM with a `kid` equal to `active_signing_key_id`.
 
 See the [Configuration Reference](https://github.com/dickdavis/token_authority/wiki/Configuration-Reference) for all available options.
 
@@ -86,6 +96,9 @@ This exposes:
 - RFC 8414 Authorization Server Metadata at `/.well-known/oauth-authorization-server`
 - RFC 9728 Protected Resource Metadata at `/.well-known/oauth-protected-resource`
 - OAuth endpoints at `/oauth/authorize`, `/oauth/token`, etc.
+- The public JSON Web Key Set (JWKS) at `/oauth/jwks.json` when public keys are configured.
+
+Set `config.token_issuer_url` (or the resource's first `authorization_servers` URL) to an absolute HTTPS URL. With public keys configured, authorization server metadata lists the key set URL as `jwks_uri`. The JWKS path follows the OAuth mount.
 
 To mount the engine at a different path, use the `at` option:
 
@@ -120,6 +133,18 @@ end
 > ```
 >
 > See the [Installation Guide](https://github.com/dickdavis/token_authority/wiki/Installation-Guide#subdomain-development-setup) for details.
+
+### Upgrade from HS256
+
+1. Set up the RSA keys above. Keep `config.secret_key` unchanged so existing client secrets still work.
+2. Switch all instances to RS256 together. Set external token verifiers to use RS256 and the public key set.
+3. Ask users to reauthorize. Old access and refresh tokens no longer work, and users with a consent screen already open must restart authorization.
+
+### Rotate signing keys
+
+1. Add the next public key to `public_signing_keys` with a new `kid`. Deploy it to every instance before switching. Allow time for verifiers to refresh their cached key sets.
+2. Set `active_signing_key_id` and `private_signing_key` to the new pair. Keep the old public key in the list so existing tokens still work.
+3. After the last instance stops using the old signer, keep its public key until the longest-lived JWT it signed has expired. Then remove the old public key from every instance.
 
 ### Access Token Audiences
 

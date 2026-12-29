@@ -12,7 +12,9 @@ module TokenAuthority
   #
   # @example Minimal configuration
   #   TokenAuthority.configure do |config|
-  #     config.secret_key = Rails.application.credentials.secret_key_base
+  #     config.active_signing_key_id = "current"
+  #     config.private_signing_key = private_pem
+  #     config.public_signing_keys = [{kid: "current", public_key: public_pem}]
   #
   #     config.scopes = {
   #       "read" => "Read access to your data",
@@ -651,7 +653,9 @@ module TokenAuthority
     #
     # @example
     #   TokenAuthority.configure do |config|
-    #     config.secret_key = Rails.application.credentials.secret_key_base
+    #     config.active_signing_key_id = "current"
+    #     config.private_signing_key = private_pem
+    #     config.public_signing_keys = [{kid: "current", public_key: public_pem}]
     #     config.user_class = "User"
     #   end
     #

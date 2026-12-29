@@ -272,7 +272,23 @@ RSpec.describe TokenAuthority::Configuration do
     end
   end
 
+  describe "#access_token_audience_for" do
+    it "does not fall back to the legacy audience for a malformed registry" do
+      config.token_audience_url = "https://api.example.com"
+      config.resources = {api: nil}
+
+      expect(config.access_token_audience_for).to be_nil
+    end
+  end
+
   describe "#validate!" do
+    it "rejects resource entries that are not hashes" do
+      config.require_scope = false
+      config.resources = {api: nil}
+
+      expect { config.validate! }.to raise_error(TokenAuthority::ConfigurationError, "resource :api must be a hash")
+    end
+
     it "raises error when require_scope is true but scopes not configured" do
       config.require_scope = true
       config.scopes = nil

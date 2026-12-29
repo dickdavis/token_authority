@@ -463,14 +463,21 @@ module TokenAuthority
         raise ConfigurationError, "require_scope is true but no scopes are configured"
       end
 
-      # Validate resource entries first (before checking if any valid resources exist)
-      if resources.is_a?(Hash)
-        resources.each do |key, config|
-          next unless config.is_a?(Hash)
+      unless resources.nil? || resources.is_a?(Hash)
+        raise ConfigurationError, "resources must be a hash"
+      end
 
-          if config[:resource].blank?
-            raise ConfigurationError, "resource :#{key} is missing the required :resource field"
-          end
+      resources&.each do |key, config|
+        unless config.is_a?(Hash)
+          raise ConfigurationError, "resource :#{key} must be a hash"
+        end
+
+        if config[:resource].blank?
+          raise ConfigurationError, "resource :#{key} is missing the required :resource field"
+        end
+
+        unless config[:resource].is_a?(String)
+          raise ConfigurationError, "resource :#{key} must have a string :resource field"
         end
       end
 
@@ -552,11 +559,13 @@ module TokenAuthority
     # @return [String, nil] the legacy audience, or nil when there is no unambiguous default
     def legacy_resource_audience_url
       audience = audience_url
-      return if audience.blank?
+      return unless audience.is_a?(String) && audience.present?
+      return audience if resources.nil? || resources == {}
+      return unless resources.is_a?(Hash) && resources.one?
 
-      registry = resource_registry
-      return audience if registry.empty?
-      audience if registry.one? && registry.key?(normalize_resource_uri(audience))
+      entry = resources.values.first
+      uri = entry[:resource] if entry.is_a?(Hash)
+      audience if uri.is_a?(String) && uri.present? && normalize_resource_uri(uri) == normalize_resource_uri(audience)
     end
 
     # Selects the audience the receiving API must match exactly.

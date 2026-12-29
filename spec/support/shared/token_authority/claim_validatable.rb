@@ -33,17 +33,16 @@ RSpec.shared_examples "a model that validates token claims" do
   end
 
   describe "callbacks" do
-    describe "#revoke_token_authority_session" do
-      context "when the `aud` claim is invalid" do
-        it "updates the Session status to `revoked`" do
-          model.aud = ""
-          expect do
-            model.valid?
-            token_authority_session.reload
-          end.to change(token_authority_session, :status).from("created").to("revoked")
-        end
-      end
+    it "skips both session updates when jti is missing" do
+      model.jti = nil
+      model.iss = "wrong"
+      model.exp = 1.minute.ago.to_i
+      expect(model).not_to be_valid
+      expect(model.errors.attribute_names).to include(:jti, :iss, :exp)
+      expect(token_authority_session.reload.status).to eq("created")
+    end
 
+    describe "#revoke_token_authority_session" do
       context "when the `iss` claim is invalid" do
         it "updates the Session status to `revoked`" do
           model.iss = ""

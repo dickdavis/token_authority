@@ -154,10 +154,7 @@ RSpec.describe TokenAuthority::AuthorizationsController, type: :request do
           }
         end
 
-        before do
-          allow(TokenAuthority.config).to receive(:resource_registry).and_return(configured_resources)
-          allow(TokenAuthority.config).to receive(:resources_enabled?).and_return(true)
-        end
+        include_context "with configured resource URIs"
 
         context "when a valid resource URI is provided" do
           let(:resource) { "https://api.example.com" }

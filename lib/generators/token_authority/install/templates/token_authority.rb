@@ -77,10 +77,8 @@ TokenAuthority.configure do |config|
   # Resources (RFC 9728 / RFC 8707)
   # ==========================================================================
 
-  # Protected resources keyed by identifier. For single-resource deployments,
-  # just configure one entry - it will be used for all requests.
-  # For multi-resource deployments, add entries for each subdomain.
-  # The first entry is used as the default when no subdomain matches.
+  # Explicit resource requests must match this registry. For protected-resource
+  # metadata only, an unmatched subdomain falls back to the first entry.
   #
   # Each entry must include the :resource field (required per RFC 9728).
   # The :resource URL is used as the audience (aud) claim in access tokens.
@@ -127,10 +125,13 @@ TokenAuthority.configure do |config|
   # You must configure either this OR :authorization_servers on at least one resource.
   # config.token_issuer_url = nil
 
-  # The audience URL for JWT tokens (default: nil).
-  # When set, this value is used as the "aud" claim for all tokens.
-  # When nil (recommended), the audience is the resource URL from config.resources.
-  # config.token_audience_url = nil
+  # Exact audience to grant when require_resource is false and the client omits
+  # resource. Without a default, omitted resource requests are rejected.
+  # config.token_audience_url = "https://api.example.com/"
+
+  # Exact audience this application's protected API accepts. If unset, it uses
+  # token_audience_url in optional mode or the sole resource URI in required mode.
+  # config.expected_access_token_audience = "https://api.example.com/"
 
   # Default duration for access tokens in seconds (5 minutes).
   # This value is used when creating new clients without explicit durations.

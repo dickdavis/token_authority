@@ -111,6 +111,14 @@ module TokenAuthority
       new(**attributes.except(:token_authority_client, :exp).merge(token_authority_client: nil))
     end
 
+    # Resolves the audience list before the request is saved for consent.
+    def effective_resources
+      config = TokenAuthority.config
+      return Array(config.default_access_token_audience) if resources.empty?
+
+      config.canonicalize_resource_indicators(resources).uniq
+    end
+
     # Converts the authorization request to a hash for serialization.
     #
     # @return [Hash] the request parameters
@@ -224,13 +232,14 @@ module TokenAuthority
     end
 
     def resources_must_be_valid
-      # Check if resource is required
-      if TokenAuthority.config.require_resource && resources.empty?
-        errors.add(:resources, :required)
+      if resources.empty?
+        if TokenAuthority.config.require_resource
+          errors.add(:resources, :required)
+        elsif TokenAuthority.config.default_access_token_audience.nil?
+          errors.add(:resources, :not_allowed)
+        end
         return
       end
-
-      return if resources.empty?
 
       # If resources are provided but feature is disabled, reject them
       unless TokenAuthority.config.resources_enabled?

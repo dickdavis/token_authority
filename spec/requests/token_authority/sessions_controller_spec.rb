@@ -254,6 +254,21 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
     end
   end
 
+  shared_context "with configured resources for token requests" do
+    let(:default_audience) { nil }
+
+    before do
+      config = TokenAuthority.config.dup
+      config.token_issuer_url = "http://localhost:3000/"
+      config.token_audience_url = default_audience
+      config.scopes = {"read" => "Read", "write" => "Write"}
+      config.resources = configured_resources.map.with_index do |(uri, name), index|
+        [:"api#{index}", {resource: uri, resource_name: name}]
+      end.to_h
+      allow(TokenAuthority).to receive(:config).and_return(config)
+    end
+  end
+
   shared_examples "enforces the grant selection" do
     context "with no granted resources" do
       let(:granted_resources) { [] }
@@ -274,34 +289,28 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
         end
       end
 
-      context "with one registered resource" do
+      context "with one registered resource and matching default" do
         let(:configured_resources) { {"https://api1.example.com" => "API 1"} }
+        let(:default_audience) { "https://api1.example.com/" }
 
-        context "when the default audience identifies the registered API" do
-          let(:default_audience) { "https://api1.example.com/" }
-
-          before { allow(TokenAuthority.config).to receive(:token_audience_url).and_return(default_audience) }
-
-          it "issues a token for the default audience without adding scopes" do
-            call_endpoint
-            expect(response).to have_http_status(:ok)
-            access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
-            expect(access[:aud]).to eq(default_audience)
-            expect(access).not_to have_key(:scope)
-          end
+        it "does not retroactively bind the grant to the default" do
+          call_endpoint
+          expect(response).to have_http_status(:bad_request)
+          expect(response.parsed_body).to eq("error" => "invalid_target")
         end
+      end
+    end
 
-        context "when the default audience identifies a different API" do
-          before do
-            allow(TokenAuthority.config).to receive(:token_audience_url).and_return("https://other.example.com")
-          end
+    context "with a previously bound default outside the registry" do
+      let(:granted_resources) { ["https://approved.example.com/"] }
+      let(:default_audience) { "https://new-default.example.com" }
 
-          it "rejects the request rather than issuing a token for the conflicting audience" do
-            call_endpoint
-            expect(response).to have_http_status(:bad_request)
-            expect(response.parsed_body).to eq("error" => "invalid_target")
-          end
-        end
+      it "uses the approved audience without adding scopes" do
+        call_endpoint
+        expect(response).to have_http_status(:ok)
+        access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
+        expect(access[:aud]).to eq(granted_resources.first)
+        expect(access).not_to have_key(:scope)
       end
     end
 
@@ -358,11 +367,7 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
           }
         end
 
-        before do
-          allow(TokenAuthority.config).to receive(:resource_registry).and_return(configured_resources)
-          allow(TokenAuthority.config).to receive(:resources_enabled?).and_return(true)
-          allow(TokenAuthority.config).to receive(:scopes).and_return({"read" => "Read", "write" => "Write"})
-        end
+        include_context "with configured resources for token requests"
 
         context "when no resource parameter is provided at token exchange" do
           it "targets the granted APIs with the access token and the issuer with the refresh token" do
@@ -402,16 +407,20 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
         it_behaves_like "enforces the grant selection"
 
         context "when narrowing the grant at exchange and refresh" do
-          let(:resource) { granted_resources.first }
+          let(:api_audience) { "https://api1.example.com/" }
+          let(:files_audience) { "https://api2.example.com/" }
+          let(:granted_resources) { [api_audience, files_audience] }
+          let(:resource) { api_audience.chomp("/") }
           let(:scope) { "read" }
+          let(:configured_resources) { {api_audience => "API", files_audience => "Files"} }
 
-          it "retains the original resources and scopes across rotation" do
+          it "issues configured URI spellings and retains the full grant across rotation" do
             rfc8707_authorization_grant.update!(scopes: %w[read write])
             call_endpoint
             expect(response).to have_http_status(:ok)
             first_refresh = response.parsed_body.fetch("refresh_token")
             access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
-            expect(access).to include(aud: resource, scope: "read")
+            expect(access).to include(aud: api_audience, scope: "read")
             expect(TokenAuthority::JsonWebToken.decode(first_refresh)[:scope]).to eq("read write")
 
             post token_authority.refresh_session_path, params: {
@@ -421,13 +430,13 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
             expect(response).to have_http_status(:ok)
             rotated = response.parsed_body.fetch("refresh_token")
             access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
-            expect(access).to include(aud: granted_resources.last, scope: "write")
+            expect(access).to include(aud: files_audience, scope: "write")
             expect(TokenAuthority::JsonWebToken.decode(rotated)[:scope]).to eq("read write")
 
             post token_authority.refresh_session_path, params: {client_id:, grant_type: "refresh_token", refresh_token: rotated}
             expect(response).to have_http_status(:ok)
             access = TokenAuthority::JsonWebToken.decode(response.parsed_body.fetch("access_token"))
-            expect(access).to include(aud: granted_resources, scope: "read write")
+            expect(access).to include(aud: [api_audience, files_audience], scope: "read write")
           end
         end
 
@@ -777,11 +786,7 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
           }
         end
 
-        before do
-          allow(TokenAuthority.config).to receive(:resource_registry).and_return(configured_resources)
-          allow(TokenAuthority.config).to receive(:resources_enabled?).and_return(true)
-          allow(TokenAuthority.config).to receive(:scopes).and_return({"read" => "Read", "write" => "Write"})
-        end
+        include_context "with configured resources for token requests"
 
         it_behaves_like "enforces the grant selection"
 
@@ -820,10 +825,7 @@ RSpec.describe TokenAuthority::SessionsController, type: :request do
         end
 
         context "when RFC 8707 is disabled (no resources configured)" do
-          before do
-            allow(TokenAuthority.config).to receive(:resource_registry).and_return({})
-            allow(TokenAuthority.config).to receive(:resources_enabled?).and_return(false)
-          end
+          let(:configured_resources) { {} }
 
           context "when no resource is provided" do
             let(:resource) { nil }

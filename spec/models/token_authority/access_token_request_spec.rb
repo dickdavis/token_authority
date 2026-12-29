@@ -221,10 +221,7 @@ RSpec.describe TokenAuthority::AccessTokenRequest, type: :model do
         }
       end
 
-      before do
-        allow(TokenAuthority.config).to receive(:resource_registry).and_return(configured_resources)
-        allow(TokenAuthority.config).to receive(:resources_enabled?).and_return(true)
-      end
+      include_context "with configured resource URIs"
 
       context "when resources is nil" do
         let(:resources) { nil }
@@ -350,12 +347,14 @@ RSpec.describe TokenAuthority::AccessTokenRequest, type: :model do
       end
     end
 
-    context "when no resources were granted in a single-audience setup" do
+    context "when the grant has no bound audience" do
       let(:granted_resources) { [] }
       let(:resources) { nil }
 
-      it "returns the configured default audience as the resource" do
-        expect(model.effective_resources).to eq([TokenAuthority.config.audience_url])
+      it "rejects the exchange instead of choosing the current default" do
+        expect(model.effective_resources).to be_empty
+        expect(model).not_to be_valid
+        expect(model.errors.of_kind?(:resources, :not_allowed)).to be(true)
       end
     end
   end

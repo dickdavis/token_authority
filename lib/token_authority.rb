@@ -1,5 +1,6 @@
 require "token_authority/version"
 require "token_authority/engine"
+require "token_authority/resource_registry"
 require "token_authority/configuration"
 require "token_authority/errors"
 require "token_authority/instrumentation"
@@ -19,6 +20,7 @@ require "token_authority/routing/routes"
 # @example Basic configuration
 #   TokenAuthority.configure do |config|
 #     config.secret_key = Rails.application.credentials.secret_key_base
+#     config.require_resource = false
 #     config.token_audience_url = "https://api.example.com"
 #     config.token_issuer_url = "https://example.com"
 #   end

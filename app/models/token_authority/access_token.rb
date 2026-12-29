@@ -31,7 +31,14 @@ module TokenAuthority
   class AccessToken
     include TokenAuthority::ClaimValidatable
 
+    DEFAULT_AUDIENCE_RESOLVER = -> { TokenAuthority.config.access_token_audience_for }
+    private_constant :DEFAULT_AUDIENCE_RESOLVER
+
     self.expire_session_on_expiration = false
+
+    # A token may have been sent to the wrong API. Don't revoke its session on
+    # an audience failure, even when validation reports other claim errors.
+    self.revocation_suppressing_claims = %i[aud].freeze
 
     # @!attribute [rw] sub
     #   The subject identifier (resource owner) per RFC 9068.
@@ -48,13 +55,22 @@ module TokenAuthority
     #   @return [String, nil]
     attr_accessor :scope
 
-    validates :aud, presence: true, format: {with: /\A#{TokenAuthority.config.audience_url}*/}
+    validate do
+      errors.add(:aud, aud.blank? ? :blank : :invalid) unless audience_matches?(@expected_audience)
+    end
     validates :sub, presence: true, comparison: {equal_to: :sub_from_token_authority_session}
+
+    # The expected audience is captured at construction, not assigned as a claim.
+    # Positional attributes take precedence over keyword claims when both are supplied.
+    def initialize(attributes = nil, expected_audience: DEFAULT_AUDIENCE_RESOLVER.call, **claims)
+      @expected_audience = expected_audience
+      super(attributes || claims)
+    end
 
     # Creates a new access token with default claims per RFC 9068.
     #
-    # The audience (aud) claim is set from resource indicators if provided,
-    # otherwise falls back to the configured default audience URL.
+    # Resource indicators use their configured URI spelling in the audience claim.
+    # Without resource indicators, only the exact optional-mode default applies.
     #
     # @param exp [Time, Integer] token expiration time
     # @param user_id [Integer] the user ID (converted to string for sub claim)
@@ -63,6 +79,7 @@ module TokenAuthority
     # @param scopes [Array<String>] OAuth scopes to include
     #
     # @return [TokenAuthority::AccessToken] the new token instance
+    # @raise [ArgumentError] if no nonempty audience can be assigned
     #
     # @example
     #   token = AccessToken.default(
@@ -73,13 +90,20 @@ module TokenAuthority
     #     scopes: ["read", "write"]
     #   )
     def self.default(exp:, user_id:, client_id:, resources: [], scopes: [])
-      # Use resources for aud claim if provided, otherwise fall back to config
-      aud = if resources.any?
-        (resources.size == 1) ? resources.first : resources
-      else
-        TokenAuthority.config.audience_url
+      config = TokenAuthority.config
+      audiences = resources.empty? ? Array(config.default_access_token_audience) : config.canonicalize_resource_indicators(resources)
+      issue(exp:, user_id:, client_id:, audiences:, scopes:)
+    end
+
+    # Builds the claims for audiences already approved by the issuer; never looks them up again.
+    # @api private
+    def self.issue(exp:, user_id:, client_id:, audiences:, scopes: [])
+      audiences = Array(audiences).uniq
+      if audiences.empty? || audiences.any? { |uri| !uri.is_a?(String) || uri.blank? }
+        raise ArgumentError, "access token requires a nonempty audience"
       end
 
+      aud = audiences.one? ? audiences.first : audiences
       scope_claim = scopes.any? ? scopes.join(" ") : nil
 
       new(
@@ -97,6 +121,9 @@ module TokenAuthority
     # Decodes a JWT string into an AccessToken instance.
     #
     # @param token [String] the JWT-encoded access token
+    # @param expected_audience [String, nil] the receiving API's URI for validation.
+    #   Omit to capture the current unambiguous default before decoding. Pass nil
+    #   to supply no expected audience, even if a default is configured.
     #
     # @return [TokenAuthority::AccessToken] the decoded token instance
     #
@@ -105,8 +132,8 @@ module TokenAuthority
     # @example
     #   token = AccessToken.from_token(jwt_string)
     #   subject = token.sub
-    def self.from_token(token)
-      new(TokenAuthority::JsonWebToken.decode(token))
+    def self.from_token(token, expected_audience: DEFAULT_AUDIENCE_RESOLVER.call)
+      new(TokenAuthority::JsonWebToken.decode(token), expected_audience:)
     end
 
     # Converts the token to a hash of JWT claims.

@@ -14,7 +14,7 @@ FactoryBot.define do
     end
     code_challenge_method { "S256" }
     redirect_uri { "http://localhost:3000/" }
-    resources { [] }
+    resources { ["http://localhost:3000/api/"] }
     scopes { [] }
   end
 end

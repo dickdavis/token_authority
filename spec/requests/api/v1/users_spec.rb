@@ -14,6 +14,10 @@ RSpec.describe "Api::V1::Users", type: :request do
     let(:encoded_token) { access_token.to_encoded_token }
     let(:headers) { {"AUTHORIZATION" => "Bearer #{encoded_token}"} }
 
+    let(:configuration) do
+      TokenAuthority.config.dup.tap { |config| config.token_issuer_url = "http://localhost:3000/" }
+    end
+
     subject(:call_endpoint) { get "/api/v1/users/current", headers: }
 
     context "with a valid access token with read scope" do
@@ -28,6 +32,122 @@ RSpec.describe "Api::V1::Users", type: :request do
       it "emits token authentication succeeded event" do
         expect { call_endpoint }
           .to emit_event("token_authority.authentication.token.succeeded")
+      end
+    end
+
+    context "with a legacy audience and no resource registry" do
+      let(:access_token) do
+        build(:token_authority_access_token, token_authority_session:, scope:, aud: "https://legacy.example.com")
+      end
+
+      before do
+        configuration.resources = {}
+        configuration.token_audience_url = "https://legacy.example.com"
+        allow(TokenAuthority).to receive(:config).and_return(configuration)
+      end
+
+      it "accepts the configured default audience" do
+        call_endpoint
+        expect(response).to have_http_status(:ok)
+      end
+    end
+
+    context "with multiple configured APIs" do
+      let(:api_audience) { "https://api.example.com/v1/" }
+      let(:files_audience) { "https://files.example.com" }
+      let(:audience) { api_audience }
+      let(:expected_audience) { api_audience }
+      let(:access_token) { build(:token_authority_access_token, token_authority_session:, scope:, aud: audience) }
+
+      before do
+        configuration.resources = {
+          api: {resource: api_audience},
+          files: {resource: files_audience, scopes_supported: ["read"]}
+        }
+        configuration.require_resource = true
+        configuration.token_audience_url = files_audience
+        configuration.expected_access_token_audience = expected_audience
+        allow(TokenAuthority).to receive(:config).and_return(configuration)
+      end
+
+      it "accepts the application's exact expected audience" do
+        call_endpoint
+        expect(response).to have_http_status(:ok)
+      end
+
+      context "with multiple token audiences" do
+        let(:audience) { [files_audience, api_audience] }
+
+        it "accepts an exact match that is not the first audience" do
+          call_endpoint
+          expect(response).to have_http_status(:ok)
+        end
+      end
+
+      context "with an audience for a different API" do
+        let(:audience) { files_audience }
+
+        it "rejects the wrong API but keeps the same token usable at the intended API" do
+          host! "files.example.com"
+          expect { call_endpoint }
+            .to emit_event("token_authority.authentication.token.failed")
+            .with_payload(failure_reason: "unauthorized_token")
+
+          expect(response).to have_http_status(:unauthorized)
+          expect(response.parsed_body).to eq("error" => I18n.t("token_authority.errors.unauthorized_token"))
+          expect(response.headers["WWW-Authenticate"]).to eq(
+            'Bearer resource_metadata="https://files.example.com/.well-known/oauth-protected-resource", scope="read", error="invalid_token"'
+          )
+          expect(token_authority_session.reload).to be_created_status
+
+          configuration.expected_access_token_audience = files_audience
+          get("/api/v1/users/current", headers:)
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body).to eq("id" => user.id, "email" => user.email)
+        end
+      end
+
+      {
+        "a prefix match" => "https://api.example.com/v1/extra",
+        "a case mismatch" => "https://API.example.com/v1/",
+        "a trailing slash mismatch" => "https://api.example.com/v1",
+        "a missing audience" => nil,
+        "an empty audience array" => [],
+        "a malformed audience array" => ["https://api.example.com/v1/", 123]
+      }.each do |description, value|
+        context "with #{description}" do
+          let(:audience) { value }
+
+          it "rejects the token without revoking the session" do
+            call_endpoint
+            expect(response).to have_http_status(:unauthorized)
+            expect(token_authority_session.reload).to be_created_status
+          end
+        end
+      end
+
+      context "without an explicit expected audience" do
+        let(:expected_audience) { nil }
+
+        it "does not accept the first resource in required-resource mode" do
+          call_endpoint
+          expect(response).to have_http_status(:unauthorized)
+          expect(token_authority_session.reload).to be_created_status
+        end
+
+        it "does not use the issuance default in required-resource mode" do
+          configuration.token_audience_url = api_audience
+          call_endpoint
+          expect(response).to have_http_status(:unauthorized)
+          expect(token_authority_session.reload).to be_created_status
+        end
+
+        it "uses the provider default in optional-resource mode" do
+          configuration.require_resource = false
+          configuration.token_audience_url = api_audience
+          call_endpoint
+          expect(response).to have_http_status(:ok)
+        end
       end
     end
 
@@ -76,11 +196,9 @@ RSpec.describe "Api::V1::Users", type: :request do
       end
 
       context "when no resources are configured" do
-        around do |example|
-          original_resources = TokenAuthority.config.resources.dup
-          TokenAuthority.config.resources = {}
-          example.run
-          TokenAuthority.config.resources = original_resources
+        before do
+          configuration.resources = {}
+          allow(TokenAuthority).to receive(:config).and_return(configuration)
         end
 
         it "falls back to request host for metadata URL" do

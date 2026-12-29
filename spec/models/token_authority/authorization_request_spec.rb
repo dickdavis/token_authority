@@ -211,10 +211,7 @@ RSpec.describe TokenAuthority::AuthorizationRequest, type: :model do
         }
       end
 
-      before do
-        allow(TokenAuthority.config).to receive(:resource_registry).and_return(configured_resources)
-        allow(TokenAuthority.config).to receive(:resources_enabled?).and_return(true)
-      end
+      include_context "with configured resource URIs"
 
       context "when resources is nil" do
         let(:resources) { nil }
@@ -299,14 +296,8 @@ RSpec.describe TokenAuthority::AuthorizationRequest, type: :model do
       end
 
       context "when resource URIs have mismatched trailing slashes" do
-        before do
-          # Config has trailing slash, request does not
-          allow(TokenAuthority.config).to receive(:resource_registry).and_return({
-            "https://api.example.com" => "REST API"
-          })
-        end
-
         context "when request has no trailing slash but config did" do
+          let(:configured_resources) { {"https://api.example.com/" => "REST API"} }
           let(:resources) { ["https://api.example.com"] }
 
           it "is valid due to URI normalization" do

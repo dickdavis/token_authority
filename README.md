@@ -96,7 +96,7 @@ Rails.application.routes.draw do
 end
 ```
 
-For applications with multiple protected resources, each resource must be on its own subdomain. This is because RFC 9728 defines a fixed well-known path (`/.well-known/oauth-protected-resource`) that can only exist once per host:
+To serve metadata for multiple resources using this well-known route, distinguish them by host. For example, configure one subdomain per resource:
 
 ```ruby
 Rails.application.routes.draw do
@@ -120,6 +120,14 @@ end
 > ```
 >
 > See the [Installation Guide](https://github.com/dickdavis/token_authority/wiki/Installation-Guide#subdomain-development-setup) for details.
+
+### Access Token Audiences
+
+By default, `config.require_resource` is `true`. Configure `config.resources` and have clients request a registered URI with the `resource` parameter. In this mode, `token_audience_url` is ignored.
+
+To allow clients to omit `resource`, set `config.require_resource = false` and set `config.token_audience_url` to the exact audience to use on omission. This fallback does not have to appear in `config.resources`. If a client supplies a resource, it must match a registered URI in either mode; invalid or unknown resources never fall back.
+
+TokenAuthority resolves the audience before consent and stores it on the approved grant. Code exchange and refresh use those audiences, or a permitted subset. Changing the default does not retarget an existing grant. Older grants with no stored audience require reauthorization.
 
 ### User Consent
 
@@ -155,6 +163,10 @@ class Api::V1::UsersController < ActionController::API
   end
 end
 ```
+
+Set `config.expected_access_token_audience` to the exact audience this application's API accepts. If unset, the concern uses `token_audience_url` in optional-resource mode, or the sole registered URI in required-resource mode. An unresolved expectation returns `401 Unauthorized`. Neither the controller nor the request chooses the audience.
+
+Matching a `resource` indicator to the registry ignores one trailing slash. Access-token verification is exact, including case and trailing slashes, against the `aud` string or an entry in a well-formed `aud` array. A mismatch returns `401 Unauthorized` without revoking the session.
 
 The concern automatically validates the access token on every request and provides:
 - `token_user` - Returns the authenticated user

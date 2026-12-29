@@ -12,7 +12,9 @@ module TokenAuthority
   #
   # @example Minimal configuration
   #   TokenAuthority.configure do |config|
-  #     config.secret_key = Rails.application.credentials.secret_key_base
+  #     config.active_signing_key_id = "current"
+  #     config.private_signing_key = private_pem
+  #     config.public_signing_keys = [{kid: "current", public_key: public_pem}]
   #
   #     config.scopes = {
   #       "read" => "Read access to your data",
@@ -35,11 +37,15 @@ module TokenAuthority
     # General
     # ==========================================================================
 
-    # @!attribute [rw] secret_key
-    #   The secret key used for JWT signing and HMAC operations.
-    #   This should be a secure random string, typically derived from Rails credentials.
-    #   @return [String] the secret key
+    # HMAC key for deriving confidential-client secrets, independent of JWT signing.
     attr_accessor :secret_key
+
+    # ID of the public_signing_keys entry for the active signer.
+    attr_accessor :active_signing_key_id
+
+    # Set to an unencrypted RSA private PEM (at least 2048 bits) from a secret store.
+    # Assignment parses the PEM; the getter returns the parsed key or nil.
+    attr_reader :private_signing_key
 
     # @!attribute [rw] public_signing_keys
     #   Public RSA PEMs to publish for signature verification. Give each key a unique
@@ -332,7 +338,6 @@ module TokenAuthority
 
     def initialize
       # General
-      @secret_key = nil
       self.public_signing_keys = []
       @event_logging_enabled = true
       @event_logging_debug_events = false
@@ -442,7 +447,7 @@ module TokenAuthority
         raise ConfigurationError, "public_signing_keys must be an array"
       end
 
-      seen_ids = {}
+      keys_by_id = {}
       jwks = []
       snapshot = entries.each_with_index.map do |entry, index|
         label = "public_signing_keys entry #{index + 1}"
@@ -450,12 +455,12 @@ module TokenAuthority
         unless kid.is_a?(String) && kid.valid_encoding? && kid.present?
           raise ConfigurationError, "#{label} must have a nonblank string kid"
         end
-        raise ConfigurationError, "#{label} has a duplicate kid" if seen_ids.key?(kid)
+        raise ConfigurationError, "#{label} has a duplicate kid" if keys_by_id.key?(kid)
 
         pem = entry.fetch(:public_key) { entry["public_key"] }
         key = parse_public_signing_key(pem, label)
         kid = kid.dup.freeze
-        seen_ids[kid] = true
+        keys_by_id[kid] = key.freeze
         jwk = JWT::JWK.new(key, kid: kid, alg: "RS256", use: "sig").export.slice(:kty, :n, :e, :kid, :alg, :use)
         jwks << jwk.transform_values(&:freeze).freeze
         {kid: kid, public_key: pem.dup.freeze}.freeze
@@ -463,12 +468,40 @@ module TokenAuthority
 
       @public_signing_keys = snapshot.freeze
       @public_signing_jwks = {keys: jwks.freeze}.freeze
+      @public_signing_keys_by_id = keys_by_id.freeze
     end
 
-    # Checks configuration on demand, without changing it.
+    # @api private
+    def public_signing_key_for(kid)
+      @public_signing_keys_by_id[kid]
+    end
+
+    def private_signing_key=(pem)
+      @private_signing_key = pem.nil? ? nil : parse_private_signing_key(pem)
+    end
+
+    # @api private
+    def active_signer
+      kid = active_signing_key_id
+      unless kid.is_a?(String) && kid.valid_encoding? && kid.present?
+        raise ConfigurationError, "active_signing_key_id must be a nonblank string"
+      end
+
+      key = private_signing_key
+      raise ConfigurationError, "private_signing_key is required" unless key
+
+      public_key = public_signing_key_for(kid)
+      raise ConfigurationError, "active_signing_key_id is not in public_signing_keys" unless public_key
+      unless key.n == public_key.n && key.e == public_key.e
+        raise ConfigurationError, "private_signing_key does not match the active public key"
+      end
+
+      [kid, key]
+    end
+
+    # Checks that the authorization server is configured to issue tokens.
     #
-    # @raise [ConfigurationError] if required scopes, resources, or issuer are missing,
-    #   or resource entries are malformed or conflict
+    # @raise [ConfigurationError] if the signer, issuer, scopes, or resources are invalid
     # @return [void]
     def validate!
       if require_scope && !scopes_enabled?
@@ -487,6 +520,8 @@ module TokenAuthority
         raise ConfigurationError,
           "no issuer URL configured: set token_issuer_url or add authorization_servers to a resource"
       end
+
+      active_signer
     end
 
     # Selects metadata by key, falling back to the first configured entry.
@@ -560,6 +595,22 @@ module TokenAuthority
 
     private
 
+    def parse_private_signing_key(pem)
+      unless pem.is_a?(String) && pem.ascii_only? &&
+          pem.match?(/\A\s*-----BEGIN (PRIVATE KEY|RSA PRIVATE KEY)-----\r?\n[A-Za-z0-9+\/=\r\n]+-----END \1-----\s*\z/)
+        raise ConfigurationError, "private_signing_key must contain one unencrypted private key PEM"
+      end
+
+      key = OpenSSL::PKey.read(pem, "")
+      unless key.is_a?(OpenSSL::PKey::RSA) && key.private? && key.n.num_bits >= 2048
+        raise ConfigurationError, "private_signing_key must contain a private RSA key of at least 2048 bits"
+      end
+
+      key.freeze
+    rescue OpenSSL::PKey::PKeyError
+      raise ConfigurationError, "private_signing_key contains a malformed private key", cause: nil
+    end
+
     def parse_public_signing_key(pem, label)
       unless pem.is_a?(String) && pem.ascii_only? &&
           pem.match?(/\A\s*-----BEGIN (PUBLIC KEY|RSA PUBLIC KEY)-----\r?\n[A-Za-z0-9+\/=\r\n]+-----END \1-----\s*\z/)
@@ -602,7 +653,9 @@ module TokenAuthority
     #
     # @example
     #   TokenAuthority.configure do |config|
-    #     config.secret_key = Rails.application.credentials.secret_key_base
+    #     config.active_signing_key_id = "current"
+    #     config.private_signing_key = private_pem
+    #     config.public_signing_keys = [{kid: "current", public_key: public_pem}]
     #     config.user_class = "User"
     #   end
     #

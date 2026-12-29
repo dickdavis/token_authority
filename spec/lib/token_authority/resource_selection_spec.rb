@@ -25,6 +25,11 @@ RSpec.describe TokenAuthority::Configuration, "resource selection" do
   end
 
   it "uses the first entry only for metadata, even for duplicate resource URIs" do
+    signer = TokenAuthority.config
+    config.active_signing_key_id = signer.active_signing_key_id
+    config.private_signing_key = signer.private_signing_key.private_to_pem
+    config.public_signing_keys = signer.public_signing_keys
+
     [uri, "https://other.example.com"].each do |other|
       config.resources[:other] = {resource: other}
       expect(config.protected_resource_for(:unknown)).to equal(entry)

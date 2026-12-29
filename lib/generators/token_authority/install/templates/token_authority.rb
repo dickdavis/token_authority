@@ -5,10 +5,14 @@ TokenAuthority.configure do |config|
   # General
   # ==========================================================================
 
-  # The secret key used for signing JWT tokens and generating client secrets.
-  # This should be a secure, random string. By default, it uses the application's
-  # secret_key_base from credentials or configuration.
+  # HMAC key for deriving client secrets, not for signing JWTs.
   config.secret_key = Rails.application.credentials.secret_key_base || Rails.application.secret_key_base
+
+  # Configure an RSA key of at least 2048 bits before issuing tokens.
+  # Store the private PEM in encrypted credentials, not in this file.
+  config.active_signing_key_id = Rails.application.credentials.dig(:token_authority, :active_signing_key_id)
+  config.private_signing_key = Rails.application.credentials.dig(:token_authority, :private_signing_key)
+  config.public_signing_keys = Rails.application.credentials.dig(:token_authority, :public_signing_keys) || []
 
   # Enable event logging (default: true).
   # When enabled, events are emitted and logged to Rails.logger.
@@ -231,4 +235,7 @@ TokenAuthority.configure do |config|
   # Connection and read timeouts in seconds (default: 5 each).
   # config.client_metadata_document_connect_timeout = 5
   # config.client_metadata_document_read_timeout = 5
+
+  # Uncomment after setup to check token issuance configuration at boot.
+  # config.validate!
 end

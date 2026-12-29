@@ -23,7 +23,9 @@ require "token_authority/routing/routes"
 #
 # @example Basic configuration
 #   TokenAuthority.configure do |config|
-#     config.secret_key = Rails.application.credentials.secret_key_base
+#     config.active_signing_key_id = "current"
+#     config.private_signing_key = private_pem
+#     config.public_signing_keys = [{kid: "current", public_key: public_pem}]
 #     config.require_resource = false
 #     config.token_audience_url = "https://api.example.com"
 #     config.token_issuer_url = "https://example.com"

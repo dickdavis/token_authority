@@ -3,11 +3,9 @@
 require "rails_helper"
 
 RSpec.describe TokenAuthority::JsonWebToken do
-  let(:secret_key) { "test_secret_key_for_jwt_encoding" }
   let(:payload) { {user_id: 123, scope: "read write"} }
 
   before do
-    allow(TokenAuthority.config).to receive(:secret_key).and_return(secret_key)
     allow(TokenAuthority.config).to receive(:instrumentation_enabled).and_return(true)
   end
 
@@ -71,6 +69,27 @@ RSpec.describe TokenAuthority::JsonWebToken do
       decoded = described_class.decode(token)
       expect(decoded[:user_id]).to eq(123)
       expect(decoded[:scope]).to eq("read write")
+    end
+
+    it "rejects RS256 tokens with no kid, an unknown kid, or a non-string kid" do
+      config = TokenAuthority.config
+      [{}, {kid: "unknown"}, {kid: [config.active_signing_key_id]}].each do |headers|
+        jwt = JWT.encode(payload, config.private_signing_key, "RS256", headers)
+        expect { described_class.decode(jwt) }.to raise_error(JWT::DecodeError, "Missing or unknown signing key ID")
+      end
+    end
+
+    it "rejects a signature that does not match the key selected by kid" do
+      other_key = OpenSSL::PKey::RSA.generate(2048)
+      jwt = JWT.encode(payload, other_key, "RS256", {kid: TokenAuthority.config.active_signing_key_id})
+
+      expect { described_class.decode(jwt) }.to raise_error(JWT::VerificationError)
+    end
+
+    it "rejects HS256 even with a known kid" do
+      jwt = JWT.encode(payload, "legacy-secret", "HS256", {kid: TokenAuthority.config.active_signing_key_id})
+
+      expect { described_class.decode(jwt) }.to raise_error(JWT::IncorrectAlgorithm)
     end
 
     it "returns an ActiveSupport::HashWithIndifferentAccess" do

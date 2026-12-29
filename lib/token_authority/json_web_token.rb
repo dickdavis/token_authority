@@ -4,7 +4,7 @@ module TokenAuthority
   # Provides JWT encoding and decoding functionality for TokenAuthority.
   #
   # This module wraps the ruby-jwt gem and adds instrumentation for monitoring.
-  # All JWTs are signed using HMAC-SHA256 with the configured secret key.
+  # Engine JWTs use RS256 and identify their signing key with a kid header.
   #
   # Token expiration validation is disabled during decoding to allow the application
   # to handle expired tokens gracefully and provide better error messages.
@@ -40,7 +40,8 @@ module TokenAuthority
       payload[:exp] = expiration.to_i
 
       instrument("jwt.encode") do |p|
-        token = JWT.encode(payload, TokenAuthority.config.secret_key)
+        kid, key = TokenAuthority.config.active_signer
+        token = JWT.encode(payload, key, "RS256", {kid: kid})
         p[:token_size] = token.bytesize
         token
       end
@@ -63,12 +64,11 @@ module TokenAuthority
     #   user_id = payload[:user_id]
     def self.decode(token)
       instrument("jwt.decode", token_size: token.bytesize) do
-        (payload,) = JWT.decode(
-          token,
-          TokenAuthority.config.secret_key,
-          true,
-          {verify_expiration: false, algorithm: "HS256"}
-        )
+        (payload,) = JWT.decode(token, nil, true, {verify_expiration: false, algorithm: "RS256"}) do |header|
+          kid = header["kid"]
+          key = TokenAuthority.config.public_signing_key_for(kid) if kid.is_a?(String)
+          key || raise(JWT::DecodeError, "Missing or unknown signing key ID")
+        end
         ActiveSupport::HashWithIndifferentAccess.new(payload)
       end
     end

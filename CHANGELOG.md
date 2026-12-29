@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Breaking
+
+- Engine JWTs now use RS256. Replace `config.secret_key` with RSA signing settings. Existing HS256 access tokens, refresh tokens, and authorization state no longer work; users must reauthorize.
+
 ## [0.3.2] - 2026-01-26
 
 ### Added

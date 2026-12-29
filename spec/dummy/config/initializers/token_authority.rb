@@ -5,10 +5,11 @@ TokenAuthority.configure do |config|
   # General
   # ==========================================================================
 
-  # The secret key used for signing JWT tokens and generating client secrets.
-  # This should be a secure, random string. By default, it uses the application's
-  # secret_key_base from credentials or configuration.
   config.secret_key = Rails.application.credentials.secret_key_base || Rails.application.secret_key_base
+
+  config.active_signing_key_id = "test-key"
+  config.private_signing_key = Rails.root.join("config/test_signing_key.pem").read
+  config.public_signing_keys = [{kid: "test-key", public_key: config.private_signing_key.public_to_pem}]
 
   # Enable event logging (default: true).
   # config.event_logging_enabled = true

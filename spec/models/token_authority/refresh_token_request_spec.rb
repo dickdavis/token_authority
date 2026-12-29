@@ -319,12 +319,12 @@ RSpec.describe TokenAuthority::RefreshTokenRequest, type: :model do
       end
     end
 
-    context "when no resources were granted" do
+    context "when no resources were granted in a single-audience setup" do
       let(:granted_resources) { [] }
       let(:resources) { nil }
 
-      it "returns an empty array" do
-        expect(model.effective_resources).to eq([])
+      it "returns the configured default audience as the resource" do
+        expect(model.effective_resources).to eq([TokenAuthority.config.audience_url])
       end
     end
   end

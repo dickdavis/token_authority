@@ -524,6 +524,19 @@ module TokenAuthority
       first_resource[:resource]
     end
 
+    # Resolves the implicit audience for grants issued without a resource selection.
+    # An explicit default must identify the same API as the sole registered resource.
+    #
+    # @return [String, nil] the legacy audience, or nil when there is no unambiguous default
+    def legacy_resource_audience_url
+      audience = audience_url
+      return if audience.blank?
+
+      registry = resource_registry
+      return audience if registry.empty?
+      audience if registry.one? && registry.key?(normalize_resource_uri(audience))
+    end
+
     # Returns the effective issuer URL for JWT tokens.
     #
     # The issuer URL is determined as follows:

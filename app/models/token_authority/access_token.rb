@@ -48,6 +48,7 @@ module TokenAuthority
     #   @return [String, nil]
     attr_accessor :scope
 
+    validates :aud, presence: true, format: {with: /\A#{TokenAuthority.config.audience_url}*/}
     validates :sub, presence: true, comparison: {equal_to: :sub_from_token_authority_session}
 
     # Creates a new access token with default claims per RFC 9068.

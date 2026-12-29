@@ -7,6 +7,9 @@ module TokenAuthority
   # requiring user interaction. Like access tokens, they follow JWT format but have
   # a longer expiration time (default: 14 days).
   #
+  # The refresh token is redeemed at the authorization server, not at a protected API.
+  # Its audience is the configured issuer URL; legacy API audiences are not accepted.
+  #
   # Refresh tokens implement token rotation: each refresh operation creates a new
   # session with new access and refresh tokens, and marks the old session as
   # "refreshed". This prevents replay attacks.
@@ -20,7 +23,6 @@ module TokenAuthority
   # @example Creating a refresh token
   #   token = TokenAuthority::RefreshToken.default(
   #     exp: 14.days.from_now,
-  #     resources: ["https://api.example.com"],
   #     scopes: ["read", "write"]
   #   )
   #   jwt_string = token.to_encoded_token
@@ -38,36 +40,20 @@ module TokenAuthority
     #   @return [String, nil]
     attr_accessor :scope
 
+    validate do
+      errors.add(:aud, aud.blank? ? :blank : :invalid) unless audience_matches?(TokenAuthority.config.issuer_url)
+    end
+
     # Creates a new refresh token with standard JWT claims.
     #
-    # The audience (aud) claim is set from resource indicators if provided,
-    # otherwise falls back to the configured default audience URL.
-    #
     # @param exp [Time, Integer] token expiration time
-    # @param resources [Array<String>] resource indicators (RFC 8707)
     # @param scopes [Array<String>] OAuth scopes to include
-    #
     # @return [TokenAuthority::RefreshToken] the new token instance
-    #
-    # @example
-    #   token = RefreshToken.default(
-    #     exp: 14.days.from_now,
-    #     resources: ["https://api.example.com"],
-    #     scopes: ["read", "write"]
-    #   )
-    def self.default(exp:, resources: [], scopes: [])
-      # Use resources for aud claim if provided, otherwise fall back to config
-      aud = if resources.any?
-        (resources.size == 1) ? resources.first : resources
-      else
-        TokenAuthority.config.audience_url
-      end
-
-      # Only include scope if scopes are provided
+    def self.default(exp:, scopes: [])
       scope_claim = scopes.any? ? scopes.join(" ") : nil
 
       new(
-        aud:,
+        aud: TokenAuthority.config.issuer_url,
         exp:,
         iat: Time.zone.now.to_i,
         iss: TokenAuthority.config.issuer_url,

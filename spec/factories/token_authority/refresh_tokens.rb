@@ -6,7 +6,7 @@ FactoryBot.define do
       token_authority_session { association(:token_authority_session) }
     end
 
-    aud { TokenAuthority.config.audience_url }
+    aud { TokenAuthority.config.issuer_url }
     exp { 14.days.from_now.to_i }
     iat { Time.zone.now.to_i }
     iss { TokenAuthority.config.issuer_url }

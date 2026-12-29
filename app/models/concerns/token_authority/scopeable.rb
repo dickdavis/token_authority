@@ -98,7 +98,6 @@ module TokenAuthority
     # @return [Boolean] true if scopes are a subset of granted scopes
     # @api private
     def scopes_subset_of?(granted)
-      return true if granted.blank? || scope.blank?
       (scope - Array(granted)).empty?
     end
   end

@@ -61,9 +61,11 @@ module TokenAuthority
     #
     # Emits instrumentation events for monitoring session creation performance.
     #
+    # A token request can narrow access without changing the refresh token's grant.
+    #
     # @param grant [TokenAuthority::AuthorizationGrant] the authorization grant
-    # @param resources [Array<String>] resource indicators for the tokens
-    # @param scopes [Array<String>] scope tokens for the tokens
+    # @param resources [Array<String>] resource indicators for the access token
+    # @param scopes [Array<String>] scope tokens for the access token
     #
     # @yield allows the caller to update related records within the session creation
     #
@@ -81,7 +83,7 @@ module TokenAuthority
         access_token = TokenAuthority::AccessToken.default(user_id:, client_id: client.public_id, exp: access_token_expiration, resources:, scopes:)
 
         refresh_token_expiration = client.refresh_token_duration.seconds.from_now.to_i
-        refresh_token = TokenAuthority::RefreshToken.default(exp: refresh_token_expiration, resources:, scopes:)
+        refresh_token = TokenAuthority::RefreshToken.default(exp: refresh_token_expiration, scopes: Array(grant.scopes))
 
         token_authority_session = grant.token_authority_sessions.new(
           access_token_jti: access_token.jti, refresh_token_jti: refresh_token.jti

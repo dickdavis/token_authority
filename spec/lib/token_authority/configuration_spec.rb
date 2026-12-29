@@ -282,6 +282,13 @@ RSpec.describe TokenAuthority::Configuration do
   end
 
   describe "#validate!" do
+    before do
+      signer = TokenAuthority.config
+      config.active_signing_key_id = signer.active_signing_key_id
+      config.private_signing_key = signer.private_signing_key.private_to_pem
+      config.public_signing_keys = signer.public_signing_keys
+    end
+
     it "rejects resource entries that are not hashes" do
       config.require_scope = false
       config.resources = {api: nil}

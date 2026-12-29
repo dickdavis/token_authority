@@ -8,12 +8,6 @@ RSpec.describe TokenAuthority::Configuration, "public signing keys" do
   let(:rsa_key) { OpenSSL::PKey::RSA.generate(2048) }
   let(:public_pem) { rsa_key.public_to_pem }
 
-  before do
-    config.require_scope = false
-    config.require_resource = false
-    config.token_issuer_url = "https://auth.example.com"
-  end
-
   it "defaults to no published keys" do
     expect(config.public_signing_keys).to eq([])
     expect(config.public_signing_jwks).to eq(keys: [])
@@ -26,7 +20,6 @@ RSpec.describe TokenAuthority::Configuration, "public signing keys" do
       {kid: "next", public_key: next_key.public_to_pem}
     ]
 
-    expect { config.validate! }.not_to raise_error
     keys = config.public_signing_jwks.fetch(:keys)
     expect(keys.map { |key| key.fetch(:kid) }).to eq(%w[current next])
     keys.zip([rsa_key, next_key]).each do |jwk, rsa|

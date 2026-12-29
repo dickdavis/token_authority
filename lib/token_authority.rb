@@ -1,4 +1,5 @@
 require "openssl"
+require "uri"
 require "jwt"
 
 require "token_authority/version"

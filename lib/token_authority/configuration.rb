@@ -41,6 +41,18 @@ module TokenAuthority
     #   @return [String] the secret key
     attr_accessor :secret_key
 
+    # @!attribute [rw] public_signing_keys
+    #   Public RSA PEMs to publish for signature verification. Give each key a unique
+    #   string ID; keep old and new public keys here together during rotation.
+    #   Entries accept symbol or string field names. If both forms of a field
+    #   are present, the symbol takes precedence.
+    #   Assign a new array to update the published keys. Assignment validates the
+    #   whole array before replacing the read-only snapshot.
+    #   @example
+    #     config.public_signing_keys = [{kid: "key-2026-01", public_key: public_pem}]
+    #   @return [Array<Hash>] public key entries (default: empty)
+    attr_reader :public_signing_keys
+
     # @!attribute [rw] event_logging_enabled
     #   Enable structured event logging for OAuth flows and security events.
     #   @return [Boolean] true if enabled (default: true)
@@ -321,6 +333,7 @@ module TokenAuthority
     def initialize
       # General
       @secret_key = nil
+      self.public_signing_keys = []
       @event_logging_enabled = true
       @event_logging_debug_events = false
       @instrumentation_enabled = true
@@ -421,6 +434,37 @@ module TokenAuthority
       resource_lookup.canonical_uris
     end
 
+    # @api private
+    attr_reader :public_signing_jwks
+
+    def public_signing_keys=(entries)
+      unless entries.is_a?(Array)
+        raise ConfigurationError, "public_signing_keys must be an array"
+      end
+
+      seen_ids = {}
+      jwks = []
+      snapshot = entries.each_with_index.map do |entry, index|
+        label = "public_signing_keys entry #{index + 1}"
+        kid = entry.fetch(:kid) { entry["kid"] } if entry.is_a?(Hash)
+        unless kid.is_a?(String) && kid.valid_encoding? && kid.present?
+          raise ConfigurationError, "#{label} must have a nonblank string kid"
+        end
+        raise ConfigurationError, "#{label} has a duplicate kid" if seen_ids.key?(kid)
+
+        pem = entry.fetch(:public_key) { entry["public_key"] }
+        key = parse_public_signing_key(pem, label)
+        kid = kid.dup.freeze
+        seen_ids[kid] = true
+        jwk = JWT::JWK.new(key, kid: kid, alg: "RS256", use: "sig").export.slice(:kty, :n, :e, :kid, :alg, :use)
+        jwks << jwk.transform_values(&:freeze).freeze
+        {kid: kid, public_key: pem.dup.freeze}.freeze
+      end
+
+      @public_signing_keys = snapshot.freeze
+      @public_signing_jwks = {keys: jwks.freeze}.freeze
+    end
+
     # Checks configuration on demand, without changing it.
     #
     # @raise [ConfigurationError] if required scopes, resources, or issuer are missing,
@@ -515,6 +559,25 @@ module TokenAuthority
     end
 
     private
+
+    def parse_public_signing_key(pem, label)
+      unless pem.is_a?(String) && pem.ascii_only? &&
+          pem.match?(/\A\s*-----BEGIN (PUBLIC KEY|RSA PUBLIC KEY)-----\r?\n[A-Za-z0-9+\/=\r\n]+-----END \1-----\s*\z/)
+        raise ConfigurationError, "#{label} must contain one public key PEM"
+      end
+
+      key = OpenSSL::PKey.read(pem, "")
+      unless key.is_a?(OpenSSL::PKey::RSA) && !key.private?
+        raise ConfigurationError, "#{label} must contain an RSA public key"
+      end
+      if key.n.num_bits < 2048
+        raise ConfigurationError, "#{label} must contain an RSA key of at least 2048 bits"
+      end
+
+      key
+    rescue OpenSSL::PKey::PKeyError
+      raise ConfigurationError, "#{label} contains a malformed public key", cause: nil
+    end
 
     def audience_string(value)
       value if value.is_a?(String) && value.present?

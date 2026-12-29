@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "jwt"
-
 module TokenAuthority
   # Provides JWT encoding and decoding functionality for TokenAuthority.
   #

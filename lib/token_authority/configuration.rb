@@ -35,10 +35,7 @@ module TokenAuthority
     # General
     # ==========================================================================
 
-    # @!attribute [rw] secret_key
-    #   The secret key used for JWT signing and HMAC operations.
-    #   This should be a secure random string, typically derived from Rails credentials.
-    #   @return [String] the secret key
+    # HMAC key for deriving confidential-client secrets, independent of JWT signing.
     attr_accessor :secret_key
 
     # ID of the public_signing_keys entry for the active signer.
@@ -339,7 +336,6 @@ module TokenAuthority
 
     def initialize
       # General
-      @secret_key = nil
       self.public_signing_keys = []
       @event_logging_enabled = true
       @event_logging_debug_events = false

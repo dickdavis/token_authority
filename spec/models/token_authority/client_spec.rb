@@ -125,7 +125,9 @@ RSpec.describe TokenAuthority::Client, type: :model do
 
   describe "#client_secret" do
     context "when client type is confidential" do
-      it "returns a deterministic HMAC-based secret" do
+      it "derives a deterministic HMAC-based secret from the configured key" do
+        secret_key = "test-client-secret-derivation-key"
+        allow(TokenAuthority.config).to receive(:secret_key).and_return(secret_key)
         model.save!
         secret1 = model.client_secret
         secret2 = model.client_secret
@@ -133,6 +135,7 @@ RSpec.describe TokenAuthority::Client, type: :model do
         aggregate_failures do
           expect(secret1).to be_present
           expect(secret1).to eq(secret2)
+          expect(secret1).to eq(OpenSSL::HMAC.hexdigest("SHA256", secret_key, model.client_secret_id))
           expect(secret1).to be_a(String)
           expect(secret1.length).to eq(64) # SHA256 hex digest length
         end

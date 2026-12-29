@@ -8,9 +8,8 @@ module TokenAuthority
   # confidential clients can authenticate using client secrets or JWT assertions.
   #
   # This model handles client registration, authentication, and secure generation
-  # of client secrets using HMAC. Secrets are derived from a stored UUID rather
-  # than being stored directly, allowing secret rotation via the configuration's
-  # secret_key.
+  # of client secrets using HMAC with TokenAuthority.config.secret_key.
+  # Secrets are derived from a stored UUID rather than being stored directly.
   #
   # @example Creating a public client (mobile app)
   #   client = TokenAuthority::Client.create!(
@@ -127,8 +126,8 @@ module TokenAuthority
     # Returns the client secret for confidential clients.
     #
     # The secret is derived from the client_secret_id using HMAC-SHA256 with
-    # the application's secret_key. This allows secret rotation by changing
-    # the secret_key without modifying the database.
+    # TokenAuthority.config.secret_key. Rotating the JWT signing key does not
+    # change client secrets.
     #
     # @return [String, nil] the client secret, or nil for public clients
     #

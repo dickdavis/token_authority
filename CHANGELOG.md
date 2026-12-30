@@ -14,6 +14,7 @@
 ### Fixed
 
 - APIs now reject access tokens meant for another API. Code exchange and refresh can use only approved audiences. Refresh tokens are meant for the authorization server, not the API.
+- The install generator now adds `token_authority_auth_server_routes` so new installs load without a route error.
 
 ## [0.3.2] - 2026-01-26
 

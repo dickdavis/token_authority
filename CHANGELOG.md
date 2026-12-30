@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 ### Breaking
 
 - Set up RSA keys for token signing. Keep `config.secret_key` unchanged so existing client secrets still work. Users must authorize again because old tokens and open consent screens no longer work.
@@ -100,7 +102,8 @@
 
 - Initial release
 
-[Unreleased]: https://github.com/dickdavis/token_authority/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/dickdavis/token_authority/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/dickdavis/token_authority/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/dickdavis/token_authority/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/dickdavis/token_authority/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/dickdavis/token_authority/compare/v0.2.1...v0.3.0

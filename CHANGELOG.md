@@ -2,7 +2,16 @@
 
 ### Breaking
 
-- Engine JWTs now use RS256. Replace `config.secret_key` with RSA signing settings. Existing HS256 access tokens, refresh tokens, and authorization state no longer work; users must reauthorize.
+- Set up RSA keys for token signing. Keep `config.secret_key` unchanged so existing client secrets still work. Users must authorize again because old tokens and open consent screens no longer work.
+- If `resource` is optional, set `token_audience_url` for requests that leave it out. APIs with no clear default must set `expected_access_token_audience`.
+
+### Added
+
+- Publish public signing keys as a JSON Web Key Set (JWKS) so APIs can verify RS256 tokens. With an HTTPS issuer, discovery lists the key set URL.
+
+### Fixed
+
+- APIs now reject access tokens meant for another API. Code exchange and refresh can use only approved audiences. Refresh tokens are meant for the authorization server, not the API.
 
 ## [0.3.2] - 2026-01-26
 

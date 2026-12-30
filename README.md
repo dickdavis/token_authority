@@ -6,6 +6,8 @@ Rails engine allowing apps to act as their own OAuth 2.1 provider. The goal of t
 |--------|----------|
 | ✅ | [OAuth 2.1 IETF DRAFT](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-13) |
 | ✅ | [JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens (RFC 9068)](https://datatracker.ietf.org/doc/html/rfc9068) |
+| ✅ | [JSON Web Key (JWK) and JWK Set (JWKS) (RFC 7517)](https://datatracker.ietf.org/doc/html/rfc7517) — public RSA signing keys |
+| ✅ | [JSON Web Algorithms (JWA) (RFC 7518)](https://datatracker.ietf.org/doc/html/rfc7518) — RS256 signing |
 | ✅ | [OAuth 2.0 Authorization Server Metadata (RFC 8414)](https://datatracker.ietf.org/doc/html/rfc8414) |
 | ✅ | [OAuth 2.0 Protected Resource Metadata (RFC 9728)](https://datatracker.ietf.org/doc/html/rfc9728) |
 | ✅ | [OAuth 2.0 Resource Indicators (RFC 8707)](https://datatracker.ietf.org/doc/html/rfc8707) |
@@ -277,6 +279,8 @@ bundle exec yard
 ```
 
 For manual testing with the dummy app, see [Manual Testing](https://github.com/dickdavis/token_authority/wiki/Manual-Testing).
+
+To check JWKS, start the dummy app and get a fresh access token with one of its OAuth scripts. From the repo root, run `bundle exec ruby spec/dummy/script/verify_access_token.rb` and paste the token when prompted. The script uses the dummy app’s JWKS route directly because HTTP discovery does not list `jwks_uri`. To test discovery over HTTPS, pass the exact token issuer and expected audience as arguments.
 
 ### Releasing
 

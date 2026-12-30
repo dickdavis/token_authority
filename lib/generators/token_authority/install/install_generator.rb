@@ -36,7 +36,7 @@ module TokenAuthority
       end
 
       def add_routes
-        route "token_authority_routes"
+        route "token_authority_auth_server_routes"
       end
 
       private

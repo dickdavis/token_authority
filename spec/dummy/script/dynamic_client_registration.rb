@@ -537,8 +537,9 @@ puts "  Scope:         #{token_response["scope"]}" if token_response["scope"]
 # Decode and display JWT claims
 jwt_payload = decode_jwt_payload(access_token)
 if jwt_payload
-  subsection "JWT Access Token Claims"
+  subsection "JWT Access Token Claims (Unverified)"
 
+  puts "To verify the signature with public keys, run script/verify_access_token.rb."
   puts "Key claims from the access token:"
   puts
   puts "  iss (issuer):   #{jwt_payload["iss"]}"
@@ -593,8 +594,8 @@ if refresh_token
   puts "For public clients, refresh tokens are rotated on each use."
   puts
   if token_resources.any?
-    puts "RFC 8707 Note: When refreshing, you can request a subset of the"
-    puts "originally granted resources (further downscoping)."
+    puts "To keep the same audience, send the same resource values again."
+    puts "If you omit resource, the new access token uses the full approved set."
     puts
   end
   puts "Refresh token request:"
